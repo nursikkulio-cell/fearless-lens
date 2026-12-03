@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FearlessLens — LoL Macro Scouting & Fearless Draft War Room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Tactical Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">FL</div>
+        <div>
+          <div class="brand-title">FearlessLens</div>
+          <div class="brand-sub">LoL Macro Scouting &amp; Fearless Draft War Room</div>
+        </div>
+      </div>
+
+      <div class="matchup-controls">
+        <div class="team-picker blue-accent">
+          <label for="blueTeamSelect">BLUE SIDE (OUR TEAM)</label>
+          <select id="blueTeamSelect"></select>
+        </div>
+        <button id="swapTeamsBtn" class="icon-btn" title="Swap Blue / Red sides">⇄</button>
+        <div class="team-picker red-accent">
+          <label for="redTeamSelect">RED SIDE (OPPONENT)</label>
+          <select id="redTeamSelect"></select>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="draft">Fearless War Room</button>
+        <button class="nav-tab" data-tab="audit">Draft Audit &amp; Replay</button>
+        <button class="nav-tab" data-tab="scouting">Macro Scouting &amp; Map</button>
+        <button class="nav-tab" data-tab="brief">How to Win Brief</button>
+        <button class="nav-tab" data-tab="methodology">ML &amp; Data</button>
+      </nav>
+    </header>
+
+    <!-- Main Content Views -->
+    <main class="main-content">
+      <!-- ==================== TAB 1: FEARLESS DRAFT WAR ROOM ==================== -->
+      <section id="tab-draft" class="tab-panel active">
+        <!-- Series & Replay Controls -->
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <span class="toolbar-label">SERIES GAME</span>
+            <div class="game-pills" id="gamePills">
+              <button class="pill active" data-game="1">G1</button>
+              <button class="pill" data-game="2">G2</button>
+              <button class="pill" data-game="3">G3</button>
+              <button class="pill" data-game="4">G4</button>
+              <button class="pill" data-game="5">G5</button>
+            </div>
+            <button id="lockGameBtn" class="btn btn-gold" title="Move current picks into Fearless Lockout and advance to next game">
+              Lock Picks &rarr; Next Game
+            </button>
+          </div>
+          <div class="toolbar-right">
+            <div class="replay-box">
+              <label for="replaySelect">REPLAY PRO BO5:</label>
+              <select id="replaySelect"></select>
+              <button id="loadReplayBtn" class="btn btn-secondary">Load</button>
+            </div>
+            <button id="undoStepBtn" class="btn btn-ghost">Undo</button>
+            <button id="resetDraftBtn" class="btn btn-ghost">Reset Game</button>
+            <button id="resetSeriesBtn" class="btn btn-danger-ghost">Reset Series</button>
+          </div>
+        </div>
+
+        <!-- Live Calibrated ML Win Probability Bar -->
+        <div class="winbar-card">
+          <div class="winbar-header">
+            <div class="winbar-side blue">
+              <span id="wbBlueName">Cloud9 Kia</span>
+              <span id="wbBlueElo" class="mono-chip">Elo 1500</span>
+              <strong id="wbBluePct" class="big-pct">52.0%</strong>
+            </div>
+            <div class="winbar-center">
+              <div class="turn-pill" id="activeTurnPill">STEP 1 · BLUE BAN 1</div>
+              <div class="model-tag" id="modelAccBadge">ML Walk-Forward 2026 Acc: —</div>
+            </div>
+            <div class="winbar-side red">
+              <strong id="wbRedPct" class="big-pct">48.0%</strong>
+              <span id="wbRedElo" class="mono-chip">Elo 1500</span>
+              <span id="wbRedName">LYON</span>
+            </div>
+          </div>
+          <div class="winbar-track">
+            <div id="wbBlueFill" class="winbar-fill-blue" style="width: 52%"></div>
+            <div class="winbar-midline"></div>
+          </div>
+          <div class="factor-strip" id="factorStrip"></div>
+        </div>
+
+        <!-- 3-Column Draft Board -->
+        <div class="draft-grid">
+          <!-- Blue Side Column -->
+          <div class="side-board blue-board">
+            <div class="side-header">
+              <div>
+                <span class="side-badge blue">BLUE SIDE</span>
+                <h3 id="blueBoardTitle">Cloud9 Kia</h3>
+              </div>
+              <span class="sub-hint">First Pick (B1)</span>
+            </div>
+            <div class="ban-row" id="blueBansRow"></div>
+            <div class="pick-list" id="bluePicksList"></div>
+          </div>
+
+          <!-- Center AI Advisor + Champion Pool -->
+          <div class="center-console">
+            <div class="advisor-panel">
+              <div class="panel-head">
+                <div>
+                  <h3 id="advisorTitle">AI Draft Coach Recommendations</h3>
+                  <span class="muted" id="advisorSub">Click any recommendation to execute the turn</span>
+                </div>
+                <span class="badge-live" id="fearlessLockedBadge">0 Fearless Locked</span>
+              </div>
+              <div id="recommendationsList" class="rec-list"></div>
+            </div>
+
+            <div class="champ-picker-panel">
+              <div class="picker-controls">
+                <input id="champSearchInput" type="text" placeholder="Search champion (e.g. Gnar, Azir, Vi)..." />
+                <div class="role-filters" id="champRoleFilters">
+                  <button class="role-btn active" data-role="ALL">ALL</button>
+                  <button class="role-btn" data-role="TOP">TOP</button>
+                  <button class="role-btn" data-role="JGL">JGL</button>
+                  <button class="role-btn" data-role="MID">MID</button>
+                  <button class="role-btn" data-role="BOT">BOT</button>
+                  <button class="role-btn" data-role="SUP">SUP</button>
+                </div>
+              </div>
+              <div id="champGrid" class="champ-grid"></div>
+            </div>
+          </div>
+
+          <!-- Red Side Column -->
+          <div class="side-board red-board">
+            <div class="side-header">
+              <div>
+                <span class="side-badge red">RED SIDE</span>
+                <h3 id="redBoardTitle">LYON</h3>
+              </div>
+              <span class="sub-hint">Counter Pick (R5)</span>
+            </div>
+            <div class="ban-row" id="redBansRow"></div>
+            <div class="pick-list" id="redPicksList"></div>
+          </div>
+        </div>
+
+        <!-- Bottom: Fearless Pool-Pinch Radar + Lockout Tray -->
+        <div class="bottom-grid">
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <h3>Fearless Pool-Pinch Radar</h3>
+                <span class="muted">Detects enemy &amp; ally roles collapsing under Game 3–5 Fearless lockouts</span>
+              </div>
+            </div>
+            <div class="pinch-columns">
+              <div>
+                <div class="pinch-col-title blue" id="pinchBlueTitle">Blue Roster Pool Health</div>
+                <div id="pinchBlueList" class="pinch-list"></div>
+              </div>
+              <div>
+                <div class="pinch-col-title red" id="pinchRedTitle">Red Roster Pool Health</div>
+                <div id="pinchRedList" class="pinch-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <h3>Series Fearless Lockout Tray</h3>
+                <span class="muted">Hard Fearless: champions picked in prior games are globally locked</span>
+              </div>
+              <button id="clearLockoutsBtn" class="btn btn-ghost btn-sm">Clear Lockouts</button>
+            </div>
+            <div id="fearlessTray" class="fearless-tray"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: POST-SERIES DRAFT AUDIT & REPLAY ==================== -->
+      <section id="tab-audit" class="tab-panel">
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <span class="toolbar-label">PRO SERIES AUDIT</span>
+            <select id="auditSeriesSelect" style="min-width: 340px;"></select>
+          </div>
+          <div class="toolbar-right">
+            <span id="auditSeriesMeta" class="mono-chip gold">Select a BO3/BO5 series</span>
+          </div>
+        </div>
+
+        <div id="auditGamesStrip" class="audit-games-strip"></div>
+
+        <div class="card">
+          <div class="panel-head">
+            <div>
+              <h3 id="auditChartTitle">20-Step Draft Win-Probability Swing</h3>
+              <span class="muted" id="auditChartSub">Chronological ML win-rate evolution from Pre-Draft (Step 0) through Final Pick (Step 20)</span>
+            </div>
+            <div id="auditShiftBadges" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+          </div>
+          <canvas id="auditCanvas" width="1100" height="270"></canvas>
+          <div id="auditCalloutBar" class="audit-callout-bar"></div>
+        </div>
+
+        <div class="card">
+          <div class="panel-head">
+            <div>
+              <h3>Turn-by-Turn Draft Breakdown &amp; Counterfactual Fork</h3>
+              <span class="muted">Click <strong>Fork in War Room</strong> on any step to replay the draft from that exact moment with real Fearless lockouts</span>
+            </div>
+          </div>
+          <div id="auditStepsTableWrap"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: MACRO SCOUTING & JUNGLE MAP ==================== -->
+      <section id="tab-scouting" class="tab-panel">
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <span class="toolbar-label">SCOUTING TARGET</span>
+            <select id="scoutTeamSelect"></select>
+            <div class="pill-group" id="scoutSeasonPills">
+              <button class="pill active" data-season="2026">2026</button>
+              <button class="pill" data-season="2025">2025</button>
+              <button class="pill" data-season="all">All (25–26)</button>
+            </div>
+            <div class="pill-group" id="scoutSidePills">
+              <button class="pill active" data-side="all">All Sides</button>
+              <button class="pill" data-side="blue">Blue</button>
+              <button class="pill" data-side="red">Red</button>
+            </div>
+          </div>
+          <div class="toolbar-right">
+            <span id="scoutSampleBadge" class="mono-chip gold">n = 0 games</span>
+          </div>
+        </div>
+
+        <!-- Macro KPI Strip -->
+        <div id="scoutKpiGrid" class="kpi-grid"></div>
+
+        <!-- Summoner's Rift Tactical Map + Draft Tendencies -->
+        <div class="scout-split">
+          <div class="card map-card">
+            <div class="panel-head">
+              <div>
+                <h3>Summoner's Rift Tactical Fingerprint</h3>
+                <span class="muted">Real GRID (x, y) early jungler pathing (1:30–5:30) &amp; 0–14m kill zones</span>
+              </div>
+              <div class="map-toggles">
+                <button class="pill active" data-mapmode="jungle-blue">Blue Jungle</button>
+                <button class="pill" data-mapmode="jungle-red">Red Jungle</button>
+                <button class="pill" data-mapmode="kills">Early Kills (0–14m)</button>
+              </div>
+            </div>
+            <div class="map-body">
+              <canvas id="riftCanvas" width="520" height="520"></canvas>
+              <div class="map-sidebar" id="mapStatsSidebar"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <h3>Draft Priority &amp; Tendency Matrix</h3>
+                <span class="muted">Bans, B1 first picks, R1/R2 responses, flex picks &amp; top duos</span>
+              </div>
+            </div>
+            <div id="draftTendenciesGrid" class="tendencies-grid"></div>
+          </div>
+        </div>
+
+        <!-- Player Champion Pools -->
+        <div class="card">
+          <div class="panel-head">
+            <div>
+              <h3>Starting Roster Champion Pools &amp; Fearless Vulnerability</h3>
+              <span class="muted">Auto-detected roles via GRID coordinates &amp; CS · Sorted by games played</span>
+            </div>
+          </div>
+          <div id="rosterPoolsGrid" class="roster-pools-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: HOW TO WIN COACH BRIEF ==================== -->
+      <section id="tab-brief" class="tab-panel">
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <h2 id="briefHeadline">Pre-Series Coach Game Plan</h2>
+          </div>
+          <div class="toolbar-right">
+            <button id="printBriefBtn" class="btn btn-primary">Print / Save PDF Brief</button>
+          </div>
+        </div>
+        <div id="briefContent" class="brief-content"></div>
+      </section>
+
+      <!-- ==================== TAB 4: ML & METHODOLOGY ==================== -->
+      <section id="tab-methodology" class="tab-panel">
+        <div id="methodologyContent" class="methodology-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

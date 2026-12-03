@@ -1,0 +1,470 @@
+"""FearlessLens — Calibrated ML Draft Win-Rate Predictor & Feature Attribution.
+
+Trains strictly chronologically (walk-forward features computed ONLY from past games)
+to prevent temporal data leakage, evaluates honestly on the final 25% of pro matches
+(2026 LCS/LEC splits), and exports explainable production model weights + lookup stats.
+"""
+from __future__ import annotations
+
+import collections
+import json
+import math
+import pathlib
+from typing import Any
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+from sklearn.preprocessing import StandardScaler
+
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+DERIVED_DIR = PROJECT_ROOT / "data" / "derived"
+
+FEATURE_NAMES = [
+    "team_elo_diff",
+    "player_elo_diff",
+    "form_diff",
+    "player_comfort_diff",
+    "player_exp_diff",
+    "champ_meta_diff",
+    "synergy_diff",
+    "counter_diff",
+    "fearless_depth_diff",
+]
+
+FEATURE_GROUPS = {
+    "team_strength": ["team_elo_diff", "player_elo_diff", "form_diff"],
+    "player_comfort": ["player_comfort_diff", "player_exp_diff"],
+    "draft_meta": ["champ_meta_diff"],
+    "matchup_synergy": ["synergy_diff", "counter_diff"],
+    "fearless_depth": ["fearless_depth_diff"],
+}
+
+
+def _bayes_rate(wins: float, n: float, prior: float = 0.5, weight: float = 6.0) -> float:
+    return (wins + weight * prior) / (n + weight)
+
+
+class ChronologicalTracker:
+    """Tracks online Elo, form, champion meta, player comfort, synergy & counters."""
+
+    def __init__(self) -> None:
+        self.team_elo: dict[str, float] = collections.defaultdict(lambda: 1500.0)
+        self.player_elo: dict[str, float] = collections.defaultdict(lambda: 1500.0)
+        self.team_recent: dict[str, list[int]] = collections.defaultdict(list)
+        # (player_id, champion) -> [games, wins]
+        self.player_champ: dict[tuple[str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
+        # player_id -> Counter(champion -> games)
+        self.player_pools: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+        # champion -> [games, wins]
+        self.champ_stats: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
+        # (champ_a, champ_b) sorted -> [games, wins] (same team synergy)
+        self.synergy: dict[tuple[str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
+        # (champ_a, champ_b) -> [games, a_wins] (champ_a vs champ_b opposing teams)
+        self.counter: dict[tuple[str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
+
+    def _side_metrics(
+        self,
+        team_id: str,
+        players: list[dict[str, Any]],
+        opp_champs: list[str],
+    ) -> dict[str, float]:
+        t_elo = self.team_elo[team_id]
+        p_elos = [self.player_elo[p["player_id"]] for p in players] if players else [1500.0]
+        p_elo = float(np.mean(p_elos))
+
+        rec = self.team_recent[team_id][-10:]
+        form = _bayes_rate(sum(rec), len(rec), prior=0.5, weight=4.0)
+
+        comforts = []
+        exps = []
+        metas = []
+        fearless_comfort = []
+        own_champs = [p["champion"] for p in players if p.get("champion")]
+
+        for p in players:
+            pid = p["player_id"]
+            c = p["champion"]
+            if not c:
+                continue
+            gn, gw = self.player_champ[(pid, c)]
+            comforts.append(_bayes_rate(gw, gn, prior=0.5, weight=5.0))
+            exps.append(math.log1p(gn))
+
+            cn, cw = self.champ_stats[c]
+            metas.append(_bayes_rate(cw, cn, prior=0.5, weight=12.0))
+
+            # Is this champion inside the player's proven top-4 pool?
+            pool = self.player_pools[pid]
+            if pool:
+                top4 = {ch for ch, _ in pool.most_common(4)}
+                fearless_comfort.append(1.0 if c in top4 else 0.0)
+            else:
+                fearless_comfort.append(0.5)
+
+        # Pairwise synergy among picked champions
+        syn_vals = []
+        for i in range(len(own_champs)):
+            for j in range(i + 1, len(own_champs)):
+                pair = tuple(sorted((own_champs[i], own_champs[j])))
+                sn, sw = self.synergy[pair]
+                if sn >= 3:
+                    syn_vals.append(_bayes_rate(sw, sn, prior=0.5, weight=8.0) - 0.5)
+
+        # Pairwise counters against opponent champions
+        cnt_vals = []
+        for ca in own_champs:
+            for cb in opp_champs:
+                if ca == cb:
+                    continue
+                kn, kw = self.counter[(ca, cb)]
+                if kn >= 3:
+                    cnt_vals.append(_bayes_rate(kw, kn, prior=0.5, weight=8.0) - 0.5)
+
+        return {
+            "team_elo": t_elo,
+            "player_elo": p_elo,
+            "form": form,
+            "comfort": float(np.mean(comforts)) if comforts else 0.5,
+            "exp": float(np.mean(exps)) if exps else 0.0,
+            "meta": float(np.mean(metas)) if metas else 0.5,
+            "synergy": float(np.mean(syn_vals)) if syn_vals else 0.0,
+            "counter": float(np.mean(cnt_vals)) if cnt_vals else 0.0,
+            "fearless": float(np.mean(fearless_comfort)) if fearless_comfort else 0.5,
+        }
+
+    def extract_features(
+        self,
+        blue_team_id: str,
+        red_team_id: str,
+        blue_players: list[dict[str, Any]],
+        red_players: list[dict[str, Any]],
+    ) -> list[float]:
+        b_champs = [p["champion"] for p in blue_players if p.get("champion")]
+        r_champs = [p["champion"] for p in red_players if p.get("champion")]
+        bm = self._side_metrics(blue_team_id, blue_players, r_champs)
+        rm = self._side_metrics(red_team_id, red_players, b_champs)
+        return [
+            (bm["team_elo"] - rm["team_elo"]) / 100.0,
+            (bm["player_elo"] - rm["player_elo"]) / 100.0,
+            bm["form"] - rm["form"],
+            bm["comfort"] - rm["comfort"],
+            bm["exp"] - rm["exp"],
+            bm["meta"] - rm["meta"],
+            bm["synergy"] - rm["synergy"],
+            bm["counter"] - rm["counter"],
+            bm["fearless"] - rm["fearless"],
+        ]
+
+    def update(self, game: dict[str, Any]) -> None:
+        blue_id = game["blue_team_id"]
+        red_id = game["red_team_id"]
+        blue_won = 1.0 if game["winner_side"] == "blue" else 0.0
+
+        # Update Team Elo (with ~20 Elo Blue side prior)
+        be = self.team_elo[blue_id]
+        re = self.team_elo[red_id]
+        exp_b = 1.0 / (1.0 + 10.0 ** ((re - (be + 20.0)) / 400.0))
+        k_team = 22.0
+        self.team_elo[blue_id] = be + k_team * (blue_won - exp_b)
+        self.team_elo[red_id] = re + k_team * ((1.0 - blue_won) - (1.0 - exp_b))
+
+        self.team_recent[blue_id].append(int(blue_won))
+        self.team_recent[red_id].append(int(1 - blue_won))
+
+        blue_pl = [p for p in game["players"] if p["side"] == "blue"]
+        red_pl = [p for p in game["players"] if p["side"] == "red"]
+
+        # Update Player Elo
+        if blue_pl and red_pl:
+            bp_avg = float(np.mean([self.player_elo[p["player_id"]] for p in blue_pl]))
+            rp_avg = float(np.mean([self.player_elo[p["player_id"]] for p in red_pl]))
+            exp_bp = 1.0 / (1.0 + 10.0 ** ((rp_avg - (bp_avg + 20.0)) / 400.0))
+            k_pl = 16.0
+            for p in blue_pl:
+                self.player_elo[p["player_id"]] += k_pl * (blue_won - exp_bp)
+            for p in red_pl:
+                self.player_elo[p["player_id"]] += k_pl * ((1.0 - blue_won) - (1.0 - exp_bp))
+
+        # Update champion, player-champ, synergy, counter
+        for side_pl, won in ((blue_pl, int(blue_won)), (red_pl, int(1 - blue_won))):
+            champs = [p["champion"] for p in side_pl if p.get("champion")]
+            for p in side_pl:
+                c = p.get("champion")
+                if not c:
+                    continue
+                pc = self.player_champ[(p["player_id"], c)]
+                pc[0] += 1
+                pc[1] += won
+                self.player_pools[p["player_id"]][c] += 1
+                cs = self.champ_stats[c]
+                cs[0] += 1
+                cs[1] += won
+            for i in range(len(champs)):
+                for j in range(i + 1, len(champs)):
+                    pair = tuple(sorted((champs[i], champs[j])))
+                    s = self.synergy[pair]
+                    s[0] += 1
+                    s[1] += won
+
+        b_champs = [p["champion"] for p in blue_pl if p.get("champion")]
+        r_champs = [p["champion"] for p in red_pl if p.get("champion")]
+        for bc in b_champs:
+            for rc in r_champs:
+                if bc == rc:
+                    continue
+                c_br = self.counter[(bc, rc)]
+                c_br[0] += 1
+                c_br[1] += int(blue_won)
+                c_rb = self.counter[(rc, bc)]
+                c_rb[0] += 1
+                c_rb[1] += int(1 - blue_won)
+
+
+def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build walk-forward features, run strict 75/25 chronological backtest, fit final model."""
+    tracker = ChronologicalTracker()
+    X_all: list[list[float]] = []
+    y_all: list[int] = []
+    dates: list[str] = []
+
+    for g in games:
+        blue_pl = [p for p in g["players"] if p["side"] == "blue"]
+        red_pl = [p for p in g["players"] if p["side"] == "red"]
+        feats = tracker.extract_features(g["blue_team_id"], g["red_team_id"], blue_pl, red_pl)
+        X_all.append(feats)
+        y_all.append(1 if g["winner_side"] == "blue" else 0)
+        dates.append(g["started_at"])
+        tracker.update(g)
+
+    X = np.array(X_all, dtype=float)
+    y = np.array(y_all, dtype=int)
+
+    # Skip warm-up first 150 games so Elo/champ stats stabilize before training
+    warmup = min(150, len(games) // 6)
+    split = warmup + int((len(games) - warmup) * 0.75)
+
+    X_train, y_train = X[warmup:split], y[warmup:split]
+    X_test, y_test = X[split:], y[split:]
+
+    scaler_eval = StandardScaler()
+    X_tr_s = scaler_eval.fit_transform(X_train)
+    X_te_s = scaler_eval.transform(X_test)
+
+    clf_eval = LogisticRegression(C=0.25, max_iter=1000)
+    clf_eval.fit(X_tr_s, y_train)
+    probs = clf_eval.predict_proba(X_te_s)[:, 1]
+    preds = (probs >= 0.5).astype(int)
+
+    # Compare against Elo-only baseline on the exact same out-of-sample test set
+    elo_clf = LogisticRegression(C=0.5, max_iter=500)
+    elo_clf.fit(X_tr_s[:, :2], y_train)
+    elo_probs = elo_clf.predict_proba(X_te_s[:, :2])[:, 1]
+
+    # Blue-side constant prior baseline
+    blue_prior = float(np.mean(y_train))
+    prior_probs = np.full_like(probs, blue_prior)
+
+    metrics = {
+        "total_games": len(games),
+        "warmup_games": warmup,
+        "train_games": int(len(y_train)),
+        "test_games": int(len(y_test)),
+        "test_period": f"{dates[split][:10]} to {dates[-1][:10]}",
+        "model_accuracy": round(float(np.mean(preds == y_test)), 4),
+        "model_brier": round(float(brier_score_loss(y_test, probs)), 4),
+        "model_logloss": round(float(log_loss(y_test, probs)), 4),
+        "model_auc": round(float(roc_auc_score(y_test, probs)), 4),
+        "elo_only_accuracy": round(float(np.mean((elo_probs >= 0.5) == y_test)), 4),
+        "elo_only_brier": round(float(brier_score_loss(y_test, elo_probs)), 4),
+        "elo_only_logloss": round(float(log_loss(y_test, elo_probs)), 4),
+        "blue_prior_rate": round(blue_prior, 4),
+        "blue_prior_brier": round(float(brier_score_loss(y_test, prior_probs)), 4),
+    }
+
+    # Final production model fit on all post-warmup games
+    scaler_prod = StandardScaler()
+    X_prod_s = scaler_prod.fit_transform(X[warmup:])
+    clf_prod = LogisticRegression(C=0.25, max_iter=1000)
+    clf_prod.fit(X_prod_s, y[warmup:])
+
+    # Export compact model weights & online lookup state for real-time inference
+    # Keep synergy/counter pairs with n >= 4 to stay super compact
+    synergy_compact = {
+        f"{a}|{b}": [n, w]
+        for (a, b), (n, w) in tracker.synergy.items()
+        if n >= 4
+    }
+    counter_compact = {
+        f"{a}|{b}": [n, w]
+        for (a, b), (n, w) in tracker.counter.items()
+        if n >= 4
+    }
+    player_champ_compact = {
+        f"{pid}|{c}": [n, w]
+        for (pid, c), (n, w) in tracker.player_champ.items()
+        if n >= 1
+    }
+
+    model_bundle = {
+        "feature_names": FEATURE_NAMES,
+        "scaler_mean": [round(float(v), 6) for v in scaler_prod.mean_],
+        "scaler_scale": [round(float(v), 6) for v in scaler_prod.scale_],
+        "coef": [round(float(v), 6) for v in clf_prod.coef_[0]],
+        "intercept": round(float(clf_prod.intercept_[0]), 6),
+        "validation": metrics,
+        "team_elo": {k: round(float(v), 1) for k, v in tracker.team_elo.items()},
+        "player_elo": {k: round(float(v), 1) for k, v in tracker.player_elo.items()},
+        "team_form": {
+            k: round(_bayes_rate(sum(v[-10:]), len(v[-10:]), 0.5, 4.0), 4)
+            for k, v in tracker.team_recent.items()
+        },
+        "champ_stats": {k: [n, w] for k, (n, w) in tracker.champ_stats.items()},
+        "player_champ": player_champ_compact,
+        "player_top4": {
+            pid: [ch for ch, _ in cnt.most_common(4)]
+            for pid, cnt in tracker.player_pools.items()
+        },
+        "synergy": synergy_compact,
+        "counter": counter_compact,
+    }
+    return model_bundle
+
+
+class DraftPredictor:
+    """Fast real-time draft win-rate & explainable factor breakdown engine."""
+
+    def __init__(self, bundle: dict[str, Any]) -> None:
+        self.b = bundle
+        self.mean = np.array(bundle["scaler_mean"], dtype=float)
+        self.scale = np.array(bundle["scaler_scale"], dtype=float)
+        self.coef = np.array(bundle["coef"], dtype=float)
+        self.intercept = float(bundle["intercept"])
+        self.idx = {name: i for i, name in enumerate(bundle["feature_names"])}
+
+    def _side_stats(
+        self,
+        team_id: str,
+        picks: list[dict[str, str]],
+        opp_champs: list[str],
+    ) -> dict[str, float]:
+        t_elo = float(self.b["team_elo"].get(team_id, 1500.0))
+        picked_elos = [float(self.b["player_elo"].get(p["player_id"], t_elo)) for p in picks if p.get("player_id")]
+        # Pad unfilled slots (up to 5) with neutral team priors so partial drafts (e.g. 1 pick vs 0 picks)
+        # do not produce artificial step-function cliffs on step 7; at 5 picks this is identical to full 5v5.
+        n_open = max(0, 5 - len(picked_elos))
+        p_elo = float(np.mean(picked_elos + [t_elo] * n_open))
+        form = float(self.b["team_form"].get(team_id, 0.5))
+
+        comforts, exps, metas, fl = [], [], [], []
+        own_champs = [p["champion"] for p in picks if p.get("champion")]
+        for p in picks:
+            c = p.get("champion")
+            pid = p.get("player_id")
+            if not c:
+                continue
+            if pid:
+                gn, gw = self.b["player_champ"].get(f"{pid}|{c}", [0, 0])
+                comforts.append(_bayes_rate(gw, gn, 0.5, 5.0))
+                exps.append(math.log1p(gn))
+                top4 = set(self.b["player_top4"].get(pid, []))
+                fl.append(1.0 if c in top4 else (0.5 if not top4 else 0.0))
+            cn, cw = self.b["champ_stats"].get(c, [0, 0])
+            metas.append(_bayes_rate(cw, cn, 0.5, 12.0))
+
+        # Pad remaining unfilled champion slots with neutral pro baseline priors
+        n_unpicked = max(0, 5 - len(own_champs))
+        comforts.extend([0.5] * n_unpicked)
+        exps.extend([1.45] * n_unpicked)  # median pro familiarity ~3.3 games
+        metas.extend([0.5] * n_unpicked)
+        fl.extend([0.5] * n_unpicked)
+
+        syn_vals = []
+        for i in range(len(own_champs)):
+            for j in range(i + 1, len(own_champs)):
+                a, b = sorted((own_champs[i], own_champs[j]))
+                sn, sw = self.b["synergy"].get(f"{a}|{b}", [0, 0])
+                if sn >= 4:
+                    syn_vals.append(_bayes_rate(sw, sn, 0.5, 8.0) - 0.5)
+
+        cnt_vals = []
+        for ca in own_champs:
+            for cb in opp_champs:
+                if ca == cb:
+                    continue
+                kn, kw = self.b["counter"].get(f"{ca}|{cb}", [0, 0])
+                if kn >= 4:
+                    cnt_vals.append(_bayes_rate(kw, kn, 0.5, 8.0) - 0.5)
+
+        return {
+            "team_elo": t_elo,
+            "player_elo": p_elo,
+            "form": form,
+            "comfort": float(np.mean(comforts)) if comforts else 0.5,
+            "exp": float(np.mean(exps)) if exps else 0.0,
+            "meta": float(np.mean(metas)) if metas else 0.5,
+            "synergy": float(np.mean(syn_vals)) if syn_vals else 0.0,
+            "counter": float(np.mean(cnt_vals)) if cnt_vals else 0.0,
+            "fearless": float(np.mean(fl)) if fl else 0.5,
+        }
+
+    def predict(
+        self,
+        blue_team_id: str,
+        red_team_id: str,
+        blue_picks: list[dict[str, str]],
+        red_picks: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        b_champs = [p["champion"] for p in blue_picks if p.get("champion")]
+        r_champs = [p["champion"] for p in red_picks if p.get("champion")]
+        bm = self._side_stats(blue_team_id, blue_picks, r_champs)
+        rm = self._side_stats(red_team_id, red_picks, b_champs)
+
+        raw = np.array(
+            [
+                (bm["team_elo"] - rm["team_elo"]) / 100.0,
+                (bm["player_elo"] - rm["player_elo"]) / 100.0,
+                bm["form"] - rm["form"],
+                bm["comfort"] - rm["comfort"],
+                bm["exp"] - rm["exp"],
+                bm["meta"] - rm["meta"],
+                bm["synergy"] - rm["synergy"],
+                bm["counter"] - rm["counter"],
+                bm["fearless"] - rm["fearless"],
+            ],
+            dtype=float,
+        )
+        z = (raw - self.mean) / np.where(self.scale == 0, 1.0, self.scale)
+        contribs = z * self.coef
+        logit = self.intercept + float(np.sum(contribs))
+        blue_prob = 1.0 / (1.0 + math.exp(-max(-10.0, min(10.0, logit))))
+
+        # Convert log-odds group contributions into approximate percentage point deltas
+        # around 50% (dp/dlogit ≈ 0.25 at p=0.5, scaled smoothly by p*(1-p))
+        slope = max(0.12, blue_prob * (1.0 - blue_prob))
+        breakdown = {
+            "side_advantage": round(self.intercept * slope * 100.0, 2),
+        }
+        for grp, feats in FEATURE_GROUPS.items():
+            grp_logit = sum(float(contribs[self.idx[f]]) for f in feats)
+            breakdown[grp] = round(grp_logit * slope * 100.0, 2)
+
+        return {
+            "blue_win_prob": round(blue_prob, 4),
+            "red_win_prob": round(1.0 - blue_prob, 4),
+            "blue_win_pct": round(blue_prob * 100.0, 1),
+            "red_win_pct": round((1.0 - blue_prob) * 100.0, 1),
+            "breakdown_pp": breakdown,
+            "blue_elo": round(bm["team_elo"], 0),
+            "red_elo": round(rm["team_elo"], 0),
+        }
+
+
+if __name__ == "__main__":
+    games_path = DERIVED_DIR / "lol_games_parsed.json"
+    games = json.loads(games_path.read_text(encoding="utf-8"))
+    bundle = train_and_evaluate(games)
+    out_path = DERIVED_DIR / "draft_model.json"
+    out_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+    print("[ML] Chronological Validation:", json.dumps(bundle["validation"], indent=2))
+    print("[ML] Feature weights:", dict(zip(FEATURE_NAMES, bundle["coef"])))

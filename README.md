@@ -1,0 +1,66 @@
+# FearlessLens — LoL Macro Scouting & Fearless Draft War Room
+
+**Built for the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026 — Category 2 (League of Legends Macro Scouting & Draft Management).**
+
+FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-backed coaching platform built on official 2025–2026 GRID pro match feeds (LCK, LEC, LTA, LCS — 1,697 valid pro games, 99.1% Hard Fearless series).
+
+## Key Capabilities
+
+1. **Interactive Hard Fearless Draft War Room (BO3 / BO5)**
+   - Authentic 20-step competitive pick/ban sequence with automatic **Hard Fearless Lockout** across Games 1–5.
+   - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
+   - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, and synergy/counter tags.
+   - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
+   - **Pro BO5 Series Replay Loader:** jump straight into real 2026 BO5 decider games (e.g., LCS Split 3) with prior-game picks pre-locked.
+
+2. **Post-Series Draft Audit & Counterfactual Fork**
+   - Step-by-step **20-Turn Win-Probability Swing Chart** across every game of a real BO3/BO5 series.
+   - Highlights the single **Biggest Draft Turning Point** (`+Δ pp`) and Fearless pool squeeze entering Games 3–5.
+   - One-click **Fork from Step N** loads that exact series state (prior Fearless lockouts + draft steps `1..N-1`) straight into the War Room to test *"What if we drafted differently?"*.
+
+3. **Automated Macro Scouting & Summoner's Rift Tactical Map**
+   - Filter by Team, Season (2025 / 2026 / All), and Side (Blue / Red) with explicit sample sizes (`n`).
+   - **Coordinate-Based Jungler Pathing (1:30–5:30):** plots real GRID `(x, y)` opening clears over the official Summoner's Rift minimap split by Top-Start vs Bot-Start on Blue & Red side, plus 3:30–4:30 sector presence and 0–14 min early kill heatmaps.
+   - **Objective & Lane Pressure Fingerprint:** Void Grubs vs First Dragon priority, Top vs Bot Scuttle control, Top/Mid/Bot turret plate share, and Fearless Game 1 / Game 2 / Game 3+ win-rate splits.
+   - **Starting Roster Champion Pools:** auto-detected 5-role assignments with Games, W-L, WR%, Blind-Pick %, KDA, Signature badges, and Fearless risk flags.
+
+4. **One-Click "How to Win" Coach Match Brief**
+   - Head-to-head history, **Side-by-Side Macro Comparison Mirror Bars**, quantified win conditions (Macro Objective, Jungle Pathing, Fearless Pinch Target), Phase 1 priority ban script, signature power picks, and printable 1-page coach sheet.
+
+## Walk-Forward ML Validation (Zero Leakage)
+
+Evaluated chronologically on the final 25% of valid pro matches (**387 out-of-sample 2026 games**, Feb–Oct 2026), computing every feature strictly from prior games:
+
+| Model | Accuracy | Brier Score ↓ | Log Loss ↓ | ROC-AUC ↑ |
+|---|---:|---:|---:|---:|
+| **FearlessLens Full Draft + Comfort + Synergy** | **64.9%** | **0.2227** | **0.6410** | **0.6780** |
+| Team + Player Elo Baseline | 61.5% | 0.2272 | 0.6499 | — |
+| Constant Blue-Side Prior | 51.2% | 0.2487 | — | — |
+
+## Quickstart (Using Local GRID Starter Clone)
+
+> **Data License Compliance:** Proprietary GRID data is **never** committed to this repository. Clone `stl-hackathon-2026-grid-starter` alongside this project and point `STL_DATA_DIR` at it.
+
+```bash
+# 1. Clone GRID data sibling folder (sparse LoL + meta only, ~360 MB)
+git clone --filter=blob:none --sparse https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git ../stl-hackathon-2026-grid-starter
+cd ../stl-hackathon-2026-grid-starter && git sparse-checkout set lol meta && cd ../fearless-lens
+
+# 2. Install dependencies
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# 3. Stream-parse GRID feeds & train chronological ML model (writes to gitignored data/derived/)
+python -m backend.etl
+python -m backend.ml_model
+
+# 4. Run tests & start web app
+pytest -v
+python -m backend.app
+# Open http://127.0.0.1:8000
+```
+
+## Disclaimer & License
+
+Code is released under the [MIT License](LICENSE). Match data is provided by GRID for the Sky's The Limit 2026 Hackathon. League of Legends is a trademark of Riot Games, Inc. This project is not endorsed by Riot Games.

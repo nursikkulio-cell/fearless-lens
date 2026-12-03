@@ -1,0 +1,1191 @@
+/* FearlessLens — Interactive Frontend Application */
+
+const DDRAGON_VER = "16.23.1";
+const CHAMP_KEY_MAP = {
+  "Wukong": "MonkeyKing",
+  "K'Sante": "KSante",
+  "Kai'Sa": "Kaisa",
+  "Kha'Zix": "Khazix",
+  "Cho'Gath": "Chogath",
+  "Vel'Koz": "Velkoz",
+  "Rek'Sai": "RekSai",
+  "Bel'Veth": "Belveth",
+  "Kog'Maw": "KogMaw",
+  "LeBlanc": "Leblanc",
+  "Dr. Mundo": "DrMundo",
+  "Renata Glasc": "Renata",
+  "Nunu & Willump": "Nunu",
+  "Jarvan IV": "JarvanIV",
+  "Lee Sin": "LeeSin",
+  "Xin Zhao": "XinZhao",
+  "Twisted Fate": "TwistedFate",
+  "Tahm Kench": "TahmKench",
+  "Aurelion Sol": "AurelionSol",
+  "Miss Fortune": "MissFortune",
+  "Master Yi": "MasterYi",
+};
+
+function champImgUrl(name) {
+  if (!name) return "";
+  const key = CHAMP_KEY_MAP[name] || name.replace(/[^A-Za-z0-9]/g, "");
+  return `https://ddragon.leagueoflegends.com/cdn/${DDRAGON_VER}/img/champion/${key}.png`;
+}
+
+function champInitials(name) {
+  if (!name) return "?";
+  const parts = name.split(/[\s']+/).filter(Boolean);
+  return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : name.slice(0, 2).toUpperCase();
+}
+
+function renderAvatarHtml(name, cls = "champ-avatar") {
+  if (!name) return `<div class="${cls}">—</div>`;
+  const url = champImgUrl(name);
+  const ini = champInitials(name);
+  return `<div class="${cls}"><img src="${url}" alt="${name}" onerror="var p=this.parentElement;this.remove();if(p)p.textContent='${ini}';" /></div>`;
+}
+
+const state = {
+  bootstrap: null,
+  blueTeamId: "47351",
+  redTeamId: "",
+  gameNumber: 1,
+  // Per-game history: { 1: [...champs], 2: [...champs], ... }
+  seriesLockedByGame: {},
+  // Current game draft actions stack: [{step, side, action, champion, role}]
+  history: [],
+  lastEval: null,
+  champRoleFilter: "ALL",
+  champSearch: "",
+  // Scouting tab state
+  scoutTeamId: "",
+  scoutSeason: "2026",
+  scoutSide: "all",
+  scoutDossier: null,
+  mapMode: "jungle-blue",
+  // Audit tab state
+  auditSeriesId: "",
+  auditData: null,
+  auditGameIdx: 0,
+};
+
+// Preload official Summoner's Rift minimap from Riot Data Dragon
+const riftMapImg = new Image();
+riftMapImg.crossOrigin = "anonymous";
+let riftMapReady = false;
+riftMapImg.onload = () => {
+  riftMapReady = true;
+  if (state.scoutDossier) drawRiftMap();
+};
+riftMapImg.src = `https://ddragon.leagueoflegends.com/cdn/${DDRAGON_VER}/img/map/map11.png`;
+
+async function apiGet(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function apiPost(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+function getAllFearlessLocked() {
+  const locked = [];
+  for (const [gnum, champs] of Object.entries(state.seriesLockedByGame)) {
+    if (Number(gnum) < state.gameNumber) {
+      for (const c of champs) {
+        if (!locked.includes(c)) locked.push(c);
+      }
+    }
+  }
+  return locked;
+}
+
+function getCurrentDraftCollections() {
+  const blueBans = [];
+  const redBans = [];
+  const bluePicks = [];
+  const redPicks = [];
+  for (const item of state.history) {
+    if (item.action === "ban") {
+      if (item.side === "blue") blueBans.push(item.champion);
+      else redBans.push(item.champion);
+    } else {
+      const entry = { champion: item.champion, role: item.role || "" };
+      if (item.side === "blue") bluePicks.push(entry);
+      else redPicks.push(entry);
+    }
+  }
+  return { blueBans, redBans, bluePicks, redPicks };
+}
+
+function teamById(tid) {
+  return (state.bootstrap?.teams || []).find((t) => t.team_id === tid);
+}
+
+/* ==================== DRAFT WAR ROOM ==================== */
+
+async function evaluateAndRenderDraft() {
+  const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections();
+  const locked = getAllFearlessLocked();
+
+  const res = await apiPost("/api/draft/evaluate", {
+    blue_team_id: state.blueTeamId,
+    red_team_id: state.redTeamId,
+    game_number: state.gameNumber,
+    fearless_locked: locked,
+    blue_bans: blueBans,
+    red_bans: redBans,
+    blue_picks: bluePicks,
+    red_picks: redPicks,
+    step_index: state.history.length,
+  });
+  state.lastEval = res;
+  renderDraftUI(res);
+}
+
+function renderDraftUI(ev) {
+  const blueTeam = teamById(state.blueTeamId);
+  const redTeam = teamById(state.redTeamId);
+
+  document.getElementById("wbBlueName").textContent = blueTeam?.name || "Blue";
+  document.getElementById("wbRedName").textContent = redTeam?.name || "Red";
+  document.getElementById("blueBoardTitle").textContent = blueTeam?.name || "Blue";
+  document.getElementById("redBoardTitle").textContent = redTeam?.name || "Red";
+  document.getElementById("pinchBlueTitle").textContent = `${blueTeam?.name || "Blue"} Pool Health`;
+  document.getElementById("pinchRedTitle").textContent = `${redTeam?.name || "Red"} Pool Health`;
+
+  const pred = ev.prediction;
+  document.getElementById("wbBlueElo").textContent = `Elo ${pred.blue_elo}`;
+  document.getElementById("wbRedElo").textContent = `Elo ${pred.red_elo}`;
+  document.getElementById("wbBluePct").textContent = `${pred.blue_win_pct}%`;
+  document.getElementById("wbRedPct").textContent = `${pred.red_win_pct}%`;
+  document.getElementById("wbBlueFill").style.width = `${pred.blue_win_pct}%`;
+
+  const turnPill = document.getElementById("activeTurnPill");
+  if (ev.is_complete) {
+    turnPill.textContent = `GAME ${ev.game_number} DRAFT COMPLETE`;
+    turnPill.className = "turn-pill done-turn";
+  } else {
+    const t = ev.current_turn;
+    turnPill.textContent = `STEP ${t.step}/20 · ${t.side.toUpperCase()} ${t.action.toUpperCase()} (${t.slot})`;
+    turnPill.className = `turn-pill ${t.side === "red" ? "red-turn" : ""}`;
+  }
+
+  // Factor attribution pills
+  const labels = {
+    team_strength: "Team & Player Elo",
+    side_advantage: "Blue Side",
+    player_comfort: "Player Comfort",
+    draft_meta: "Patch Meta",
+    matchup_synergy: "Synergy/Counter",
+    fearless_depth: "Fearless Depth",
+  };
+  const fStrip = document.getElementById("factorStrip");
+  fStrip.innerHTML = Object.entries(pred.breakdown_pp)
+    .map(([k, v]) => {
+      const sign = v > 0 ? "+" : "";
+      const cls = v > 0.15 ? "pos" : v < -0.15 ? "neg" : "";
+      return `<span class="factor-pill ${cls}">${labels[k] || k}: ${sign}${v.toFixed(1)} pp</span>`;
+    })
+    .join("");
+
+  // Game pills active state
+  document.querySelectorAll("#gamePills .pill").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.game) === state.gameNumber);
+  });
+
+  // Render Bans & Picks
+  const { blueBans, redBans } = getCurrentDraftCollections();
+  const activeTurn = ev.current_turn;
+
+  function renderBans(containerId, bans, side) {
+    const el = document.getElementById(containerId);
+    let html = "";
+    for (let i = 0; i < 5; i++) {
+      const c = bans[i];
+      const isActive = activeTurn && activeTurn.side === side && activeTurn.action === "ban" && i === bans.length;
+      if (c) {
+        html += `<div class="ban-slot filled"><img src="${champImgUrl(c)}" alt="${c}" onerror="this.remove();" /><span class="ban-x">×</span><span class="ban-lbl">${c}</span></div>`;
+      } else {
+        html += `<div class="ban-slot ${isActive ? "active-slot" : ""}">B${i + 1}</div>`;
+      }
+    }
+    el.innerHTML = html;
+  }
+  renderBans("blueBansRow", blueBans, "blue");
+  renderBans("redBansRow", redBans, "red");
+
+  function renderPicks(containerId, picks, side) {
+    const el = document.getElementById(containerId);
+    const roster = (side === "blue" ? blueTeam : redTeam)?.roster || {};
+    let html = "";
+    for (let i = 0; i < 5; i++) {
+      const p = picks[i];
+      const isActive = activeTurn && activeTurn.side === side && activeTurn.action === "pick" && i === picks.length;
+      if (p) {
+        html += `
+          <div class="pick-slot">
+            ${renderAvatarHtml(p.champion)}
+            <div class="pick-info">
+              <div class="pick-role-row">
+                <span class="pick-champ-name">${p.champion}</span>
+                <span class="role-tag">${p.role}</span>
+              </div>
+              <div class="pick-player-name">${p.player_name}</div>
+            </div>
+          </div>`;
+      } else {
+        const slotLbl = `${side === "blue" ? "B" : "R"}${i + 1}`;
+        const defaultRole = state.bootstrap.roles[i];
+        const hintName = roster[defaultRole]?.player_name || "";
+        html += `
+          <div class="pick-slot ${isActive ? "active-slot" : ""}">
+            <div class="champ-avatar">${slotLbl}</div>
+            <div class="pick-info">
+              <div class="pick-role-row">
+                <span class="pick-champ-name" style="color:var(--muted)">${isActive ? "Selecting..." : "Open Pick"}</span>
+                <span class="role-tag">${slotLbl}</span>
+              </div>
+              <div class="pick-player-name">${hintName ? `Roster ${defaultRole}: ${hintName}` : ""}</div>
+            </div>
+          </div>`;
+      }
+    }
+    el.innerHTML = html;
+  }
+  renderPicks("bluePicksList", ev.blue_picks, "blue");
+  renderPicks("redPicksList", ev.red_picks, "red");
+
+  // Render AI Recommendations
+  document.getElementById("fearlessLockedBadge").textContent = `${ev.fearless_locked_count} Fearless Locked`;
+  const recList = document.getElementById("recommendationsList");
+  if (ev.is_complete) {
+    recList.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:10px 0;">Draft complete! Click <strong>Lock Picks &rarr; Next Game</strong> above to lock all 10 champions under Hard Fearless rules and simulate Game ${Math.min(5, state.gameNumber + 1)}.</div>`;
+  } else {
+    const t = ev.current_turn;
+    document.getElementById("advisorTitle").textContent =
+      t.action === "ban"
+        ? `Top AI Ban Targets for ${t.side.toUpperCase()} (${t.slot})`
+        : `Top AI Pick Recommendations for ${t.side.toUpperCase()} (${t.slot})`;
+
+    recList.innerHTML = (ev.recommendations || [])
+      .map((r) => {
+        const isPinch = Boolean(r.pinch_alert);
+        const metricHtml =
+          r.action === "ban"
+            ? `<span class="rec-delta ${isPinch ? "pinch-tag" : "ban-tag"}">${isPinch ? "PINCH BAN" : `BAN · ${r.record}`}</span>`
+            : `<span class="rec-delta">${r.delta_pp >= 0 ? "+" : ""}${r.delta_pp.toFixed(1)} pp (${r.win_pct_if_picked}%)</span>`;
+        return `
+          <button class="rec-card ${isPinch ? "pinch-card" : ""}" data-champ="${r.champion}" data-role="${r.target_role || ""}">
+            ${renderAvatarHtml(r.champion)}
+            <div class="rec-body">
+              <div class="rec-top">
+                <span class="rec-name">${r.champion} <span class="role-tag">${r.target_role}</span></span>
+                ${metricHtml}
+              </div>
+              <div class="rec-reason">${r.reason}</div>
+            </div>
+          </button>`;
+      })
+      .join("");
+
+    recList.querySelectorAll(".rec-card").forEach((btn) => {
+      btn.addEventListener("click", () => applyDraftAction(btn.dataset.champ, btn.dataset.role));
+    });
+  }
+
+  // Render Champion Picker Grid
+  renderChampGrid();
+
+  // Render Pinch Radar
+  function renderPinch(elId, items) {
+    document.getElementById(elId).innerHTML = items
+      .map((p) => {
+        const remStr = p.remaining_top.map((c) => `${c.champion} (${c.wins}-${c.games - c.wins})`).join(", ") || "No proven picks left";
+        return `
+          <div class="pinch-row ${p.status}">
+            <div>
+              <div><span class="role-tag">${p.role}</span> <strong>${p.player_name}</strong> <span class="muted">(${p.remaining_proven}/${p.total_proven} proven left)</span></div>
+              <div class="muted" style="font-size:11px;margin-top:2px;">Remaining: ${remStr}</div>
+            </div>
+            <span class="status-badge ${p.status}">${p.status.replace("_", " ")}</span>
+          </div>`;
+      })
+      .join("");
+  }
+  renderPinch("pinchBlueList", ev.pinch_radar.blue);
+  renderPinch("pinchRedList", ev.pinch_radar.red);
+
+  // Render Fearless Lockout Tray
+  const tray = document.getElementById("fearlessTray");
+  const entries = Object.entries(state.seriesLockedByGame)
+    .filter(([g, arr]) => Number(g) < state.gameNumber && arr.length > 0)
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
+  if (!entries.length) {
+    tray.innerHTML = `<div class="muted">No champions locked yet (Game ${state.gameNumber}). Complete a draft and click <strong>Lock Picks &rarr; Next Game</strong>, or load a real Pro BO5 series above to see Game 3–5 Fearless pressure in action.</div>`;
+  } else {
+    tray.innerHTML = entries
+      .map(
+        ([g, arr]) => `
+        <div class="tray-game-group">
+          <div class="tray-game-label">GAME ${g} LOCKED (${arr.length} champions)</div>
+          <div class="tray-chips">${arr.map((c) => `<span class="tray-chip">${c}</span>`).join("")}</div>
+        </div>`
+      )
+      .join("");
+  }
+}
+
+function renderChampGrid() {
+  const grid = document.getElementById("champGrid");
+  const lockedSet = new Set(getAllFearlessLocked());
+  const usedSet = new Set(state.history.map((h) => h.champion));
+  const q = state.champSearch.trim().toLowerCase();
+  const roleF = state.champRoleFilter;
+
+  const list = (state.bootstrap?.champions || []).filter((c) => {
+    if (q && !c.name.toLowerCase().includes(q)) return false;
+    if (roleF !== "ALL" && !c.roles.includes(roleF)) return false;
+    return true;
+  });
+
+  grid.innerHTML = list
+    .map((c) => {
+      const isLocked = lockedSet.has(c.name);
+      const isUsed = usedSet.has(c.name);
+      const disabled = isLocked || isUsed || state.history.length >= 20;
+      const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
+      return `
+        <div class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${c.name}" data-role="${c.primary_role}">
+          ${badge}
+          <div class="tile-img"><img src="${champImgUrl(c.name)}" alt="${c.name}" loading="lazy" onerror="var p=this.parentElement;this.remove();if(p)p.textContent='${champInitials(c.name)}';" /></div>
+          <div class="tile-name" title="${c.name} (${c.roles.join("/")})">${c.name}</div>
+        </div>`;
+    })
+    .join("");
+
+  grid.querySelectorAll(".champ-tile:not(.disabled)").forEach((tile) => {
+    tile.addEventListener("click", () => applyDraftAction(tile.dataset.champ, ""));
+  });
+}
+
+async function applyDraftAction(champion, roleHint = "") {
+  if (state.history.length >= 20) return;
+  const turn = state.bootstrap.draft_sequence[state.history.length];
+  state.history.push({
+    step: turn.step,
+    side: turn.side,
+    action: turn.action,
+    champion,
+    role: turn.action === "pick" ? roleHint : "",
+  });
+  await evaluateAndRenderDraft();
+}
+
+/* ==================== MACRO SCOUTING & SUMMONER'S RIFT MAP ==================== */
+
+async function loadAndRenderScouting() {
+  const tid = state.scoutTeamId || state.redTeamId || state.blueTeamId;
+  const d = await apiGet(`/api/team/${tid}/dossier?season=${state.scoutSeason}&side=${state.scoutSide}`);
+  state.scoutDossier = d;
+
+  document.getElementById("scoutSampleBadge").textContent =
+    `n = ${d.sample_size} games${d.filters.fallback_used ? " (all-time fallback)" : ""}`;
+
+  const s = d.summary;
+  const g3 = s.fearless_game_splits["G3+"];
+  document.getElementById("scoutKpiGrid").innerHTML = [
+    { lbl: "Win Rate", val: `${s.win_rate}%`, sub: `${s.wins}W – ${s.losses}L (Elo ${d.elo})` },
+    { lbl: "Blue vs Red WR", val: `${s.blue_win_rate}% / ${s.red_win_rate}%`, sub: `Blue n=${s.blue_games} · Red n=${s.red_games}` },
+    { lbl: "First Void Grubs", val: `${s.first_grub_pct}%`, sub: `Avg ${s.avg_grubs} grubs / game` },
+    { lbl: "First Dragon", val: `${s.first_dragon_pct}%`, sub: `Avg ${s.avg_dragons} dragons / game` },
+    { lbl: "First Blood / Tower", val: `${s.first_blood_pct}% / ${s.first_tower_pct}%`, sub: `Avg dur ${s.avg_duration_min} min` },
+    { lbl: "Scuttle Top / Bot", val: `${s.first_scuttle_top_pct}% / ${s.first_scuttle_bot_pct}%`, sub: `Early river control` },
+    { lbl: "Fearless G3+ WR", val: `${g3.win_rate}%`, sub: `${g3.wins}W–${g3.games - g3.wins}L (n=${g3.games})` },
+    { lbl: "Vision / Forward", val: `${s.avg_vspm}`, sub: `Forward ${s.avg_forward_pct}%` },
+  ]
+    .map((k) => `<div class="kpi-card"><div class="kpi-label">${k.lbl}</div><div class="kpi-val">${k.val}</div><div class="kpi-sub">${k.sub}</div></div>`)
+    .join("");
+
+  // Draft tendencies
+  const dt = d.draft_tendencies;
+  const rowList = (items, fmt) =>
+    items.length ? items.slice(0, 6).map((x) => `<div class="tend-row"><span>${fmt(x)[0]}</span><span class="mono-chip">${fmt(x)[1]}</span></div>`).join("") : `<div class="muted">No data</div>`;
+
+  document.getElementById("draftTendenciesGrid").innerHTML = `
+    <div class="tend-box"><h4>Most Banned Against ${d.name}</h4>${rowList(dt.bans_against, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Most Banned By ${d.name}</h4>${rowList(dt.bans_by, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [x.champion, Object.entries(x.roles).map(([r,n]) => `${r}:${n}`).join(" ")])}</div>
+    <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.join(" + "), `${x.wins}-${x.games - x.wins} (${x.win_rate}%)`])}</div>
+  `;
+
+  // Roster Champion Pools
+  document.getElementById("rosterPoolsGrid").innerHTML = d.roster
+    .map(
+      (r) => `
+      <div class="player-pool-card">
+        <div class="pool-head">
+          <div><span class="role-tag">${r.role}</span> <strong>${r.player_name}</strong></div>
+          <span class="status-badge ${r.fearless_risk === "HIGH" ? "CRITICAL" : r.fearless_risk === "MEDIUM" ? "SQUEEZED" : "HEALTHY"}">
+            ${r.proven_champs} proven · ${r.fearless_risk} risk
+          </span>
+        </div>
+        <table class="pool-table">
+          <thead><tr><th>Champion</th><th>W-L</th><th>WR%</th><th>Blind%</th><th>KDA</th></tr></thead>
+          <tbody>
+            ${r.pool
+              .slice(0, 7)
+              .map(
+                (c) => `
+              <tr>
+                <td>${c.signature ? `<span class="sig-dot" title="Signature pick"></span>` : ""}${c.champion}</td>
+                <td style="font-family:var(--font-mono)">${c.wins}-${c.losses}</td>
+                <td style="font-family:var(--font-mono);color:${c.win_rate >= 60 ? "var(--green)" : c.win_rate <= 40 ? "var(--red)" : "var(--text)"}">${c.win_rate}%</td>
+                <td style="font-family:var(--font-mono)">${c.blind_pct}%</td>
+                <td style="font-family:var(--font-mono)">${c.kda}</td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+    )
+    .join("");
+
+  drawRiftMap();
+}
+
+function drawRiftMap() {
+  const d = state.scoutDossier;
+  if (!d) return;
+  const canvas = document.getElementById("riftCanvas");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  // Summoner's Rift GRID bounds: x in [0, 15000], y in [-300, 14700]
+  const toPx = (x, y) => [(x / 15000) * W, H - ((y + 300) / 15000) * H];
+
+  ctx.clearRect(0, 0, W, H);
+  // Real Summoner's Rift minimap underlay with tactical dark scrim (fallback to vector schematic)
+  if (riftMapReady) {
+    ctx.drawImage(riftMapImg, 0, 0, W, H);
+    ctx.fillStyle = "rgba(6, 11, 20, 0.44)";
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    ctx.fillStyle = "#081220";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "rgba(148,179,224,0.07)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      ctx.beginPath(); ctx.moveTo((W / 6) * i, 0); ctx.lineTo((W / 6) * i, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, (H / 6) * i); ctx.lineTo(W, (H / 6) * i); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(0, 180, 255, 0.16)";
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    ctx.moveTo(...toPx(2200, 12800));
+    ctx.lineTo(...toPx(12800, 2200));
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(148, 179, 224, 0.22)";
+    ctx.lineWidth = 14;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(...toPx(1200, 2000)); ctx.lineTo(...toPx(1200, 13400)); ctx.lineTo(...toPx(13000, 13400)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...toPx(2000, 1200)); ctx.lineTo(...toPx(13500, 1200)); ctx.lineTo(...toPx(13500, 13000)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...toPx(1500, 1500)); ctx.lineTo(...toPx(13500, 13500)); ctx.stroke();
+  }
+
+  // Objective Pits & Base Labels (subtle tactical callouts)
+  const drawMarker = (gx, gy, r, fill, stroke, lbl) => {
+    const [px, py] = toPx(gx, gy);
+    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#ffffff"; ctx.font = "700 10px JetBrains Mono"; ctx.textAlign = "center";
+    ctx.shadowColor = "#000"; ctx.shadowBlur = 4;
+    ctx.fillText(lbl, px, py + r + 12);
+    ctx.shadowBlur = 0;
+  };
+  drawMarker(1300, 1300, 11, "rgba(0,180,255,0.28)", "#00b4ff", "BLUE");
+  drawMarker(13700, 13700, 11, "rgba(255,70,85,0.28)", "#ff4655", "RED");
+  drawMarker(5000, 10400, 10, "rgba(168,85,247,0.38)", "#c084fc", "GRUBS / BARON");
+  drawMarker(9800, 4400, 10, "rgba(245,183,0,0.34)", "#f5b700", "DRAGON");
+
+  const sidebar = document.getElementById("mapStatsSidebar");
+
+  if (state.mapMode === "kills") {
+    const pts = d.jungle_macro.early_kills || [];
+    let kills = 0, deaths = 0;
+    for (const k of pts) {
+      const [px, py] = toPx(k.x, k.y);
+      ctx.beginPath();
+      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+      if (k.is_team_kill) {
+        kills++;
+        ctx.fillStyle = "rgba(16, 217, 138, 0.52)";
+      } else {
+        deaths++;
+        ctx.fillStyle = "rgba(255, 70, 85, 0.45)";
+      }
+      ctx.fill();
+    }
+    const ps = d.summary.plate_share;
+    sidebar.innerHTML = `
+      <div class="stat-box">
+        <h4>Early Skirmish Map (0–14 min)</h4>
+        <div class="muted" style="margin-bottom:8px;">Showing latest ${pts.length} kill events across filtered games.</div>
+        <div class="bar-row"><span class="bar-lbl" style="color:var(--green)">Team Kills</span><div class="bar-bg"><div class="bar-fg" style="background:var(--green);width:${Math.round(100*kills/Math.max(1,kills+deaths))}%"></div></div><span class="bar-val">${kills}</span></div>
+        <div class="bar-row"><span class="bar-lbl" style="color:var(--red)">Deaths</span><div class="bar-bg"><div class="bar-fg red" style="width:${Math.round(100*deaths/Math.max(1,kills+deaths))}%"></div></div><span class="bar-val">${deaths}</span></div>
+      </div>
+      <div class="stat-box">
+        <h4>Turret Plate Pressure by Lane</h4>
+        <div class="bar-row"><span class="bar-lbl">Top Lane</span><div class="bar-bg"><div class="bar-fg" style="width:${ps.top}%"></div></div><span class="bar-val">${ps.top}%</span></div>
+        <div class="bar-row"><span class="bar-lbl">Mid Lane</span><div class="bar-bg"><div class="bar-fg gold" style="width:${ps.mid}%"></div></div><span class="bar-val">${ps.mid}%</span></div>
+        <div class="bar-row"><span class="bar-lbl">Bot Lane</span><div class="bar-bg"><div class="bar-fg red" style="width:${ps.bot}%"></div></div><span class="bar-val">${ps.bot}%</span></div>
+      </div>`;
+    return;
+  }
+
+  const sideKey = state.mapMode === "jungle-blue" ? "blue" : "red";
+  const jm = d.jungle_macro[sideKey];
+  const buckets = ["90", "135", "180", "225", "270", "330"];
+
+  // Individual faint trajectories
+  for (const tr of jm.trajectories || []) {
+    const pts = buckets.filter((b) => tr.traj[b]).map((b) => toPx(tr.traj[b][0], tr.traj[b][1]));
+    if (pts.length < 2) continue;
+    ctx.strokeStyle = tr.start_side === "top" ? "rgba(0, 180, 255, 0.22)" : "rgba(245, 183, 0, 0.22)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  }
+
+  // Bold mean clear vectors (Top-Start = Cyan, Bot-Start = Gold)
+  const drawMean = (pts, color, label) => {
+    if (!pts || pts.length < 2) return;
+    const pxPts = pts.map(([x, y, sec]) => [...toPx(x, y), sec]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(pxPts[0][0], pxPts[0][1]);
+    for (let i = 1; i < pxPts.length; i++) ctx.lineTo(pxPts[i][0], pxPts[i][1]);
+    ctx.stroke();
+    pxPts.forEach(([px, py, sec], idx) => {
+      ctx.beginPath(); ctx.arc(px, py, idx === 0 ? 6 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+      if (idx === 0 || idx === pxPts.length - 1) {
+        ctx.fillStyle = "#fff"; ctx.font = "700 10px JetBrains Mono"; ctx.textAlign = "left";
+        const mm = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+        ctx.fillText(idx === 0 ? `${label} ${mm}` : mm, px + 8, py + 3);
+      }
+    });
+  };
+  drawMean(jm.mean_paths.top, "#00b4ff", "TOP-START");
+  drawMean(jm.mean_paths.bot, "#f5b700", "BOT-START");
+
+  const ps = d.summary.plate_share;
+  sidebar.innerHTML = `
+    <div class="stat-box">
+      <h4>${sideKey.toUpperCase()} Side First Clear (n=${jm.n})</h4>
+      <div class="bar-row"><span class="bar-lbl" style="color:var(--blue)">Top Start</span><div class="bar-bg"><div class="bar-fg" style="width:${jm.top_start_pct}%"></div></div><span class="bar-val">${jm.top_start_pct}%</span></div>
+      <div class="bar-row"><span class="bar-lbl" style="color:var(--gold)">Bot Start</span><div class="bar-bg"><div class="bar-fg gold" style="width:${jm.bot_start_pct}%"></div></div><span class="bar-val">${jm.bot_start_pct}%</span></div>
+    </div>
+    <div class="stat-box">
+      <h4>3:30–4:30 Jungler Presence</h4>
+      <div class="bar-row"><span class="bar-lbl">Top Sector</span><div class="bar-bg"><div class="bar-fg" style="width:${jm.gank_zone_pct.top}%"></div></div><span class="bar-val">${jm.gank_zone_pct.top}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Mid Sector</span><div class="bar-bg"><div class="bar-fg gold" style="width:${jm.gank_zone_pct.mid}%"></div></div><span class="bar-val">${jm.gank_zone_pct.mid}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Bot Sector</span><div class="bar-bg"><div class="bar-fg red" style="width:${jm.gank_zone_pct.bot}%"></div></div><span class="bar-val">${jm.gank_zone_pct.bot}%</span></div>
+    </div>
+    <div class="stat-box">
+      <h4>Turret Plate Share (Lane Focus)</h4>
+      <div class="bar-row"><span class="bar-lbl">Top</span><div class="bar-bg"><div class="bar-fg" style="width:${ps.top}%"></div></div><span class="bar-val">${ps.top}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Mid</span><div class="bar-bg"><div class="bar-fg gold" style="width:${ps.mid}%"></div></div><span class="bar-val">${ps.mid}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Bot</span><div class="bar-bg"><div class="bar-fg red" style="width:${ps.bot}%"></div></div><span class="bar-val">${ps.bot}%</span></div>
+    </div>`;
+}
+
+/* ==================== HOW TO WIN COACH BRIEF ==================== */
+
+async function loadAndRenderBrief() {
+  const data = await apiGet(`/api/matchup/how-to-win?our_team_id=${state.blueTeamId}&opp_team_id=${state.redTeamId}`);
+  document.getElementById("briefHeadline").textContent =
+    `How to Win: ${data.our_team.name} vs ${data.opp_team.name}`;
+
+  const h2h = data.head_to_head;
+  document.getElementById("briefContent").innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${h2h.our_wins} – ${h2h.opp_wins}</div><div class="kpi-sub">Total ${h2h.games} pro games</div></div>
+      <div class="kpi-card"><div class="kpi-label">${data.our_team.name} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${data.pre_draft_odds.our_blue_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${data.opp_team.name} (Red)</div></div>
+      <div class="kpi-card"><div class="kpi-label">${data.our_team.name} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${data.pre_draft_odds.our_red_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${data.opp_team.name} (Blue)</div></div>
+      <div class="kpi-card"><div class="kpi-label">Fearless G3+ Edge</div><div class="kpi-val">${data.our_fearless_splits["G3+"].win_rate}% vs ${data.opp_fearless_splits["G3+"].win_rate}%</div><div class="kpi-sub">Our G3+ vs Opp G3+ WR</div></div>
+    </div>
+
+    <div class="wc-grid">
+      ${data.win_conditions
+        .map(
+          (w) => `
+        <div class="wc-card">
+          <div class="wc-badge">${w.badge}</div>
+          <h3>${w.title}</h3>
+          <p class="muted" style="color:#c9d8f2;font-size:13px;">${w.detail}</p>
+        </div>`
+        )
+        .join("")}
+    </div>
+
+    <div class="card">
+      <div class="panel-head">
+        <div>
+          <h3>Side-by-Side Macro Comparison: ${data.our_team.name} vs ${data.opp_team.name}</h3>
+          <span class="muted">2026 pro sample · ${data.our_team.name} (n=${data.our_team.sample}) vs ${data.opp_team.name} (n=${data.opp_team.sample})</span>
+        </div>
+      </div>
+      <div class="mirror-list">
+        ${(data.macro_comparison || [])
+          .map(
+            (m) => `
+          <div class="mirror-row">
+            <span class="mirror-val blue">${m.our}${m.unit}</span>
+            <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${Math.min(100, m.our)}%"></div></div>
+            <span class="mirror-lbl">${m.metric}</span>
+            <div class="mirror-track"><div class="mirror-fill-red" style="width:${Math.min(100, m.opp)}%"></div></div>
+            <span class="mirror-val red">${m.opp}${m.unit}</span>
+          </div>`
+          )
+          .join("")}
+      </div>
+    </div>
+
+    <div class="brief-two">
+      <div class="card">
+        <h3>Phase 1 Priority Ban Targets (Deny ${data.opp_team.name})</h3>
+        <div style="margin-top:8px;">
+          ${data.priority_bans
+            .map(
+              (b) => `<div class="tend-row"><span><strong>${b.champion}</strong> <span class="role-tag">${b.role}</span> ${b.player}</span><span class="mono-chip" style="color:var(--red)">${b.record}</span></div>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="card">
+        <h3>${data.our_team.name} Signature Power Picks</h3>
+        <div style="margin-top:8px;">
+          ${data.our_power_picks
+            .map(
+              (p) => `<div class="tend-row"><span><strong>${p.champion}</strong> <span class="role-tag">${p.role}</span> ${p.player}</span><span class="mono-chip" style="color:var(--green)">${p.record}</span></div>`
+            )
+            .join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Recent Head-to-Head Games &amp; Side Notes</h3>
+      <p class="muted" style="margin:6px 0 10px;">${data.side_note}</p>
+      ${
+        h2h.recent.length
+          ? `<table class="metric-table"><thead><tr><th>Date</th><th>Event</th><th>Game</th><th>Patch</th><th>Our Side</th><th>Winner</th></tr></thead><tbody>
+              ${h2h.recent
+                .map(
+                  (g) => `<tr><td style="font-family:var(--font-mono)">${g.date}</td><td>${g.event}</td><td>G${g.game_number}</td><td>${g.patch}</td><td>${g.our_side.toUpperCase()}</td><td><strong>${g.winner}</strong></td></tr>`
+                )
+                .join("")}
+            </tbody></table>`
+          : `<div class="muted">No direct head-to-head games between these two teams in the 2025–2026 GRID dataset.</div>`
+      }
+    </div>
+  `;
+}
+
+/* ==================== METHODOLOGY TAB ==================== */
+
+function renderMethodology() {
+  const v = state.bootstrap.model_validation;
+  document.getElementById("methodologyContent").innerHTML = `
+    <div class="card">
+      <h3>Walk-Forward ML Draft Model Validation (Zero Data Leakage)</h3>
+      <p class="muted" style="margin:6px 0 10px;">
+        Trained chronologically on official 2025–2026 GRID pro matches across LCK, LEC, LTA, and LCS. Every feature for game <em>t</em> is computed strictly from games prior to <em>t</em>.
+      </p>
+      <table class="metric-table">
+        <thead><tr><th>Model / Baseline</th><th>Accuracy</th><th>Brier ↓</th><th>Log Loss ↓</th></tr></thead>
+        <tbody>
+          <tr><td><strong>FearlessLens Full Draft + Comfort + Synergy Model</strong></td><td style="color:var(--green);font-family:var(--font-mono)"><strong>${(v.model_accuracy * 100).toFixed(1)}%</strong></td><td style="font-family:var(--font-mono)"><strong>${v.model_brier}</strong></td><td style="font-family:var(--font-mono)"><strong>${v.model_logloss}</strong></td></tr>
+          <tr><td>Team + Player Elo Baseline Only</td><td style="font-family:var(--font-mono)">${(v.elo_only_accuracy * 100).toFixed(1)}%</td><td style="font-family:var(--font-mono)">${v.elo_only_brier}</td><td style="font-family:var(--font-mono)">${v.elo_only_logloss}</td></tr>
+          <tr><td>Constant Blue-Side Prior (${(v.blue_prior_rate * 100).toFixed(1)}%)</td><td style="font-family:var(--font-mono)">${(v.blue_prior_rate * 100).toFixed(1)}%</td><td style="font-family:var(--font-mono)">${v.blue_prior_brier}</td><td style="font-family:var(--font-mono)">—</td></tr>
+        </tbody>
+      </table>
+      <p class="muted" style="margin-top:10px;font-family:var(--font-mono);font-size:11.5px;">
+        Total Valid Games: ${v.total_games} · Train: ${v.train_games} · Out-of-Sample Test: ${v.test_games} (${v.test_period}) · ROC-AUC: ${v.model_auc}
+      </p>
+    </div>
+
+    <div class="card">
+      <h3>GRID Data Engineering &amp; Coaching Methodology</h3>
+      <ul style="margin:10px 0 0 18px;display:flex;flex-direction:column;gap:8px;color:#c9d8f2;">
+        <li><strong>Streaming zstd ETL:</strong> Parses all 745 official LoL series feeds (~1,697 valid finished games) directly from compressed <code>.jsonl.zst</code> streams without expanding raw files to disk.</li>
+        <li><strong>Strict Data Hygiene:</strong> Filters out <code>session_valid=false</code> feeds, drops rolled-back games (<code>series-!started-game</code>), isolates multi-session feeds (e.g., 2885343), and unifies team aliases by GRID ID.</li>
+        <li><strong>Coordinate Role &amp; Jungle Pathing Solver:</strong> Combines neutral monster CS, support items/vision, Season 16 lane quests, and 2:00–9:00 Summoner's Rift <code>(x, y)</code> lane geometry for deterministic 5-role assignment and 1:30–5:30 first-clear trajectories.</li>
+        <li><strong>Hard Fearless Verification:</strong> 99.1% (551/556) of multi-game series in the corpus follow Hard Fearless Draft rules — our Pool-Pinch Radar directly models Game 3–5 champion pool exhaustion.</li>
+        <li><strong>GRID License Compliance:</strong> Raw GRID files remain strictly outside the repository (loaded via <code>STL_DATA_DIR</code>). Match data is provided by GRID; not endorsed by Riot Games.</li>
+      </ul>
+    </div>
+  `;
+}
+
+/* ==================== POST-SERIES DRAFT AUDIT & REPLAY ==================== */
+
+async function loadAndRenderAudit(seriesId = "") {
+  const sid = seriesId || state.auditSeriesId || document.getElementById("auditSeriesSelect").value;
+  if (!sid) return;
+  state.auditSeriesId = sid;
+  document.getElementById("auditSeriesSelect").value = sid;
+  const data = await apiGet(`/api/series/${sid}/audit`);
+  state.auditData = data;
+  state.auditGameIdx = Math.min(state.auditGameIdx, Math.max(0, data.games.length - 1));
+
+  document.getElementById("auditSeriesMeta").textContent =
+    `${data.date} · ${data.event} (${data.stage}) · ${data.games.length} Games`;
+
+  renderAuditGamesStrip();
+  renderAuditSelectedGame();
+}
+
+function renderAuditGamesStrip() {
+  const d = state.auditData;
+  if (!d) return;
+  const wrap = document.getElementById("auditGamesStrip");
+  wrap.innerHTML = d.games
+    .map((g, idx) => {
+      const shiftSign = g.draft_shift_blue_pp >= 0 ? "+" : "";
+      const shiftCol = g.draft_shift_blue_pp >= 0 ? "var(--blue)" : "var(--red)";
+      return `
+        <button class="audit-game-card ${idx === state.auditGameIdx ? "active" : ""}" data-gidx="${idx}">
+          <div class="audit-game-top">
+            <strong>GAME ${g.game_number}</strong>
+            <span class="mono-chip">${g.duration_min}m · ${g.blue_kills}-${g.red_kills}</span>
+          </div>
+          <div style="font-size:12px;margin-bottom:4px;">
+            <span style="color:var(--blue)">${g.blue_team_name}</span> vs <span style="color:var(--red)">${g.red_team_name}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;">
+            Winner: <strong style="color:var(--green)">${g.winner_team_name}</strong> (${g.winner_side.toUpperCase()})
+          </div>
+          <div style="font-family:var(--font-mono);font-size:11.5px;margin-top:4px;">
+            Blue EV: ${g.pre_draft_blue_pct}% &rarr; ${g.post_draft_blue_pct}%
+            <span style="color:${shiftCol}">(${shiftSign}${g.draft_shift_blue_pp} pp)</span>
+          </div>
+        </button>`;
+    })
+    .join("");
+
+  wrap.querySelectorAll(".audit-game-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.auditGameIdx = Number(btn.dataset.gidx);
+      renderAuditGamesStrip();
+      renderAuditSelectedGame();
+    });
+  });
+}
+
+function renderAuditSelectedGame() {
+  const d = state.auditData;
+  if (!d || !d.games.length) return;
+  const g = d.games[state.auditGameIdx];
+
+  document.getElementById("auditChartTitle").textContent =
+    `Game ${g.game_number} Draft Audit: ${g.blue_team_name} (Blue) vs ${g.red_team_name} (Red)`;
+  document.getElementById("auditChartSub").textContent =
+    `Patch ${g.patch} · ${g.fearless_locked_before.length} champions Fearless-locked entering Game ${g.game_number} · Actual Winner: ${g.winner_team_name}`;
+
+  const shiftSign = g.draft_shift_blue_pp >= 0 ? "+" : "";
+  document.getElementById("auditShiftBadges").innerHTML = `
+    <span class="mono-chip">Pre-Draft Blue: ${g.pre_draft_blue_pct}%</span>
+    <span class="mono-chip gold">Post-Draft Blue: ${g.post_draft_blue_pct}% (${shiftSign}${g.draft_shift_blue_pp} pp)</span>
+  `;
+
+  // Draw crisp 20-step Win-Probability Swing Line Chart
+  const canvas = document.getElementById("auditCanvas");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  const padL = 52, padR = 24, padT = 26, padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const tl = g.timeline || [];
+  const maxStep = Math.max(20, tl.length - 1);
+
+  const xOf = (s) => padL + (s / maxStep) * plotW;
+  const yOf = (pct) => padT + ((100 - pct) / 100) * plotH;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#07111e";
+  ctx.fillRect(0, 0, W, H);
+
+  // Phase shaded columns
+  const phases = [
+    { start: 0, end: 6, label: "BAN P1", fill: "rgba(255,70,85,0.04)" },
+    { start: 6, end: 12, label: "PICK P1", fill: "rgba(0,180,255,0.05)" },
+    { start: 12, end: 16, label: "BAN P2", fill: "rgba(255,70,85,0.04)" },
+    { start: 16, end: 20, label: "PICK P2", fill: "rgba(0,180,255,0.05)" },
+  ];
+  for (const ph of phases) {
+    const x1 = xOf(ph.start), x2 = xOf(ph.end);
+    ctx.fillStyle = ph.fill;
+    ctx.fillRect(x1, padT, x2 - x1, plotH);
+    ctx.fillStyle = "rgba(142,162,196,0.75)";
+    ctx.font = "700 10px JetBrains Mono";
+    ctx.textAlign = "center";
+    ctx.fillText(ph.label, (x1 + x2) / 2, padT - 8);
+  }
+
+  // Y gridlines (20, 40, 50, 60, 80%)
+  for (const pct of [20, 35, 50, 65, 80]) {
+    const y = yOf(pct);
+    ctx.strokeStyle = pct === 50 ? "rgba(255,255,255,0.35)" : "rgba(148,179,224,0.1)";
+    ctx.setLineDash(pct === 50 ? [6, 5] : []);
+    ctx.lineWidth = pct === 50 ? 1.5 : 1;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#8ea2c4";
+    ctx.font = "600 10.5px JetBrains Mono";
+    ctx.textAlign = "right";
+    ctx.fillText(`${pct}%`, padL - 8, y + 3.5);
+  }
+
+  if (tl.length >= 2) {
+    // Area fill relative to 50%
+    ctx.beginPath();
+    ctx.moveTo(xOf(tl[0].step), yOf(50));
+    for (const pt of tl) ctx.lineTo(xOf(pt.step), yOf(pt.blue_win_pct));
+    ctx.lineTo(xOf(tl[tl.length - 1].step), yOf(50));
+    ctx.closePath();
+    ctx.fillStyle = "rgba(0, 180, 255, 0.14)";
+    ctx.fill();
+
+    // Main probability curve
+    ctx.strokeStyle = "#00b4ff";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    tl.forEach((pt, i) => {
+      const px = xOf(pt.step), py = yOf(pt.blue_win_pct);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    // Points & Turning-Point Halo
+    const bigStep = g.biggest_swing ? g.biggest_swing.step : -1;
+    for (const pt of tl) {
+      const px = xOf(pt.step), py = yOf(pt.blue_win_pct);
+      const isBig = pt.step === bigStep;
+      ctx.beginPath();
+      ctx.arc(px, py, isBig ? 7 : (pt.type === "pick" ? 4.5 : 3), 0, Math.PI * 2);
+      ctx.fillStyle = isBig ? "#f5b700" : (pt.side === "red" ? "#ff4655" : "#00b4ff");
+      ctx.fill();
+      if (isBig) {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = "#f5b700"; ctx.font = "700 11px JetBrains Mono"; ctx.textAlign = "center";
+        const sgn = pt.delta_blue_pp >= 0 ? "+" : "";
+        ctx.fillText(`KEY TURN #${pt.step}: ${pt.champion} (${sgn}${pt.delta_blue_pp} pp)`, Math.min(W - 140, Math.max(140, px)), py - 12);
+      }
+      if (pt.step % 2 === 0) {
+        ctx.fillStyle = "#8ea2c4"; ctx.font = "600 10px JetBrains Mono"; ctx.textAlign = "center";
+        ctx.fillText(`S${pt.step}`, px, H - 10);
+      }
+    }
+  }
+
+  // Callout bar
+  const big = g.biggest_swing;
+  const callouts = [];
+  if (big) {
+    const sgn = big.delta_blue_pp >= 0 ? "+" : "";
+    callouts.push(`<div class="callout-chip gold">Biggest Draft Swing: Step #${big.step} (${big.side.toUpperCase()} picked ${big.champion} · ${sgn}${big.delta_blue_pp} pp Blue EV)</div>`);
+  }
+  if (g.squeezed_roles && g.squeezed_roles.length) {
+    callouts.push(`<div class="callout-chip">Fearless Pool Squeeze entering G${g.game_number}: ${g.squeezed_roles.slice(0, 3).join(" · ")}</div>`);
+  } else {
+    callouts.push(`<div class="callout-chip">Fearless Pool Status entering G${g.game_number}: All starting roles had ≥3 proven picks available</div>`);
+  }
+  document.getElementById("auditCalloutBar").innerHTML = callouts.join("");
+
+  // Turn-by-turn breakdown table with Fork button
+  const rowsHtml = tl
+    .filter((pt) => pt.step > 0)
+    .map((pt) => {
+      const sgn = pt.delta_blue_pp > 0 ? "+" : "";
+      const dCol = pt.delta_blue_pp > 0.2 ? "var(--blue)" : pt.delta_blue_pp < -0.2 ? "var(--red)" : "var(--muted)";
+      const sideBadge = `<span class="side-badge ${pt.side}">${pt.side.toUpperCase()}</span>`;
+      return `
+        <tr>
+          <td style="font-family:var(--font-mono)">#${pt.step}</td>
+          <td>${sideBadge}</td>
+          <td style="text-transform:uppercase;font-size:11px;font-weight:700;color:${pt.type === "ban" ? "var(--red)" : "var(--green)"}">${pt.type}</td>
+          <td><div style="display:flex;align-items:center;gap:8px;">${renderAvatarHtml(pt.champion, "champ-avatar")}<span style="font-weight:600">${pt.champion}</span></div></td>
+          <td>${pt.role ? `<span class="role-tag">${pt.role}</span> ${pt.player_name}` : `<span class="muted">—</span>`}</td>
+          <td style="font-family:var(--font-mono)">${pt.blue_win_pct}%</td>
+          <td style="font-family:var(--font-mono);color:${dCol}">${pt.type === "pick" ? `${sgn}${pt.delta_blue_pp} pp` : "—"}</td>
+          <td><button class="btn btn-secondary btn-sm fork-btn" data-step="${pt.step}">Fork from Step ${pt.step} &#8599;</button></td>
+        </tr>`;
+    })
+    .join("");
+
+  document.getElementById("auditStepsTableWrap").innerHTML = `
+    <table class="metric-table">
+      <thead><tr><th>Step</th><th>Side</th><th>Action</th><th>Champion</th><th>Role / Player</th><th>Blue Win%</th><th>EV Swing</th><th>Counterfactual</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>`;
+
+  document.querySelectorAll(".fork-btn").forEach((btn) => {
+    btn.addEventListener("click", () => forkAuditAtStep(Number(btn.dataset.step)));
+  });
+}
+
+async function forkAuditAtStep(targetStep) {
+  const d = state.auditData;
+  if (!d) return;
+  const g = d.games[state.auditGameIdx];
+
+  // Configure War Room with exact matchup, prior Fearless lockouts, and steps 1..(targetStep-1)
+  state.blueTeamId = g.blue_team_id;
+  state.redTeamId = g.red_team_id;
+  document.getElementById("blueTeamSelect").value = state.blueTeamId;
+  document.getElementById("redTeamSelect").value = state.redTeamId;
+
+  state.seriesLockedByGame = {};
+  for (let i = 0; i < state.auditGameIdx; i++) {
+    const prevG = d.games[i];
+    state.seriesLockedByGame[prevG.game_number] = prevG.timeline
+      .filter((t) => t.type === "pick" && t.champion)
+      .map((t) => t.champion);
+  }
+  state.gameNumber = g.game_number;
+  state.history = g.timeline
+    .filter((t) => t.step >= 1 && t.step < targetStep)
+    .map((t) => ({
+      step: t.step,
+      side: t.side,
+      action: t.type,
+      champion: t.champion,
+      role: t.role || "",
+    }));
+
+  // Switch active tab to Fearless War Room
+  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "draft"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-draft"));
+  await evaluateAndRenderDraft();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+/* ==================== SERIES REPLAY LOADER ==================== */
+
+async function loadSelectedReplay() {
+  const sid = document.getElementById("replaySelect").value;
+  if (!sid) return;
+  const rep = await apiGet(`/api/series/${sid}`);
+  if (!rep.games.length) return;
+
+  // Load into the final game of the series so coaches immediately see real Fearless lockouts!
+  const targetGame = rep.games[rep.games.length - 1];
+  state.blueTeamId = targetGame.blue_team_id;
+  state.redTeamId = targetGame.red_team_id;
+  document.getElementById("blueTeamSelect").value = state.blueTeamId;
+  document.getElementById("redTeamSelect").value = state.redTeamId;
+
+  state.seriesLockedByGame = {};
+  for (let i = 0; i < rep.games.length - 1; i++) {
+    const g = rep.games[i];
+    state.seriesLockedByGame[g.game_number] = [
+      ...g.blue_picks.map((p) => p.champion),
+      ...g.red_picks.map((p) => p.champion),
+    ];
+  }
+  state.gameNumber = targetGame.game_number;
+  state.history = []; // Ready to simulate the decider game draft with all prior games Fearless-locked!
+  await evaluateAndRenderDraft();
+}
+
+/* ==================== BOOTSTRAP & EVENTS ==================== */
+
+async function init() {
+  const data = await apiGet("/api/bootstrap");
+  state.bootstrap = data;
+
+  const v = data.model_validation;
+  document.getElementById("modelAccBadge").textContent =
+    `Walk-Forward 2026 Acc: ${(v.model_accuracy * 100).toFixed(1)}% (Brier ${v.model_brier}, n=${v.test_games})`;
+
+  // Populate team selectors
+  const teamOpts = data.teams
+    .map((t) => `<option value="${t.team_id}">${t.name} (${t.region} · ${t.wins}-${t.games - t.wins})</option>`)
+    .join("");
+  const bSel = document.getElementById("blueTeamSelect");
+  const rSel = document.getElementById("redTeamSelect");
+  const sSel = document.getElementById("scoutTeamSelect");
+  bSel.innerHTML = teamOpts;
+  rSel.innerHTML = teamOpts;
+  sSel.innerHTML = teamOpts;
+
+  state.blueTeamId = data.teams[0].team_id; // Cloud9 Kia
+  const lyon = data.teams.find((t) => t.name === "LYON") || data.teams[1];
+  state.redTeamId = lyon.team_id;
+  state.scoutTeamId = state.redTeamId;
+  bSel.value = state.blueTeamId;
+  rSel.value = state.redTeamId;
+  sSel.value = state.scoutTeamId;
+
+  // Populate featured BO3/BO5 series replay dropdowns (War Room + Draft Audit)
+  const seriesOpts = data.featured_series
+    .map((s) => `<option value="${s.series_id}">${s.date} · ${s.team1_name} vs ${s.team2_name} (${s.score}, ${s.games_count}G · ${s.event})</option>`)
+    .join("");
+  const repSel = document.getElementById("replaySelect");
+  const auditSel = document.getElementById("auditSeriesSelect");
+  repSel.innerHTML = seriesOpts;
+  auditSel.innerHTML = seriesOpts;
+  if (data.featured_series.length) {
+    state.auditSeriesId = data.featured_series[0].series_id;
+    auditSel.value = state.auditSeriesId;
+  }
+  auditSel.addEventListener("change", () => {
+    state.auditGameIdx = 0;
+    loadAndRenderAudit(auditSel.value);
+  });
+
+  // Tab navigation
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      if (btn.dataset.tab === "audit") await loadAndRenderAudit();
+      if (btn.dataset.tab === "scouting") await loadAndRenderScouting();
+      if (btn.dataset.tab === "brief") await loadAndRenderBrief();
+    });
+  });
+
+  // Global matchup selectors
+  bSel.addEventListener("change", async () => {
+    state.blueTeamId = bSel.value;
+    await evaluateAndRenderDraft();
+    if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
+  });
+  rSel.addEventListener("change", async () => {
+    state.redTeamId = rSel.value;
+    state.scoutTeamId = rSel.value;
+    sSel.value = rSel.value;
+    await evaluateAndRenderDraft();
+    if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
+  });
+  document.getElementById("swapTeamsBtn").addEventListener("click", async () => {
+    const tmp = state.blueTeamId;
+    state.blueTeamId = state.redTeamId;
+    state.redTeamId = tmp;
+    bSel.value = state.blueTeamId;
+    rSel.value = state.redTeamId;
+    await evaluateAndRenderDraft();
+  });
+
+  // Draft controls
+  document.querySelectorAll("#gamePills .pill").forEach((p) => {
+    p.addEventListener("click", async () => {
+      state.gameNumber = Number(p.dataset.game);
+      state.history = [];
+      await evaluateAndRenderDraft();
+    });
+  });
+  document.getElementById("lockGameBtn").addEventListener("click", async () => {
+    const { bluePicks, redPicks } = getCurrentDraftCollections();
+    const picked = [...bluePicks.map((p) => p.champion), ...redPicks.map((p) => p.champion)];
+    if (picked.length > 0) {
+      state.seriesLockedByGame[state.gameNumber] = picked;
+    }
+    if (state.gameNumber < 5) state.gameNumber += 1;
+    state.history = [];
+    await evaluateAndRenderDraft();
+  });
+  document.getElementById("loadReplayBtn").addEventListener("click", loadSelectedReplay);
+  document.getElementById("undoStepBtn").addEventListener("click", async () => {
+    state.history.pop();
+    await evaluateAndRenderDraft();
+  });
+  document.getElementById("resetDraftBtn").addEventListener("click", async () => {
+    state.history = [];
+    await evaluateAndRenderDraft();
+  });
+  document.getElementById("resetSeriesBtn").addEventListener("click", async () => {
+    state.gameNumber = 1;
+    state.seriesLockedByGame = {};
+    state.history = [];
+    await evaluateAndRenderDraft();
+  });
+  document.getElementById("clearLockoutsBtn").addEventListener("click", async () => {
+    state.seriesLockedByGame = {};
+    await evaluateAndRenderDraft();
+  });
+
+  // Champion search & role filters
+  document.getElementById("champSearchInput").addEventListener("input", (e) => {
+    state.champSearch = e.target.value;
+    renderChampGrid();
+  });
+  document.querySelectorAll("#champRoleFilters .role-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#champRoleFilters .role-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.champRoleFilter = b.dataset.role;
+      renderChampGrid();
+    });
+  });
+
+  // Scouting tab controls
+  sSel.addEventListener("change", async () => {
+    state.scoutTeamId = sSel.value;
+    await loadAndRenderScouting();
+  });
+  document.querySelectorAll("#scoutSeasonPills .pill").forEach((b) => {
+    b.addEventListener("click", async () => {
+      document.querySelectorAll("#scoutSeasonPills .pill").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.scoutSeason = b.dataset.season;
+      await loadAndRenderScouting();
+    });
+  });
+  document.querySelectorAll("#scoutSidePills .pill").forEach((b) => {
+    b.addEventListener("click", async () => {
+      document.querySelectorAll("#scoutSidePills .pill").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.scoutSide = b.dataset.side;
+      await loadAndRenderScouting();
+    });
+  });
+  document.querySelectorAll(".map-toggles .pill").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll(".map-toggles .pill").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.mapMode = b.dataset.mapmode;
+      drawRiftMap();
+    });
+  });
+
+  document.getElementById("printBriefBtn").addEventListener("click", () => window.print());
+
+  renderMethodology();
+  await evaluateAndRenderDraft();
+}
+
+init().catch((err) => {
+  console.error("FearlessLens init failed:", err);
+  document.body.innerHTML = `<div style="padding:40px;color:#ff4655;font-family:monospace;">Failed to initialize FearlessLens: ${err.message}</div>`;
+});
