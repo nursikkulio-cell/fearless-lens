@@ -41,6 +41,58 @@ def test_role_detection_integrity(engine):
     assert c9["jungle_macro"]["red"]["n"] >= 10
 
 
+def test_team_dossier_patch_filter_and_recent_audits(client, engine):
+    response = client.get("/api/team/47351/dossier?season=2026&patch=16.17")
+    assert response.status_code == 200
+    dossier = response.json()
+    assert dossier["filters"]["patch"] == "16.17"
+    assert dossier["filters"]["fallback_used"] is False
+
+    available = dossier["available_patches"]
+    patch_names = [item["patch"] for item in available]
+    assert patch_names == sorted(patch_names, key=lambda value: tuple(int(part) for part in value.split(".")), reverse=True)
+    patch_counts = {item["patch"]: item["games"] for item in available}
+    assert "16.17" in patch_counts
+    assert dossier["sample_size"] == patch_counts["16.17"]
+    assert dossier["sample_size"] > 0
+
+    recent = dossier["recent_matches"]
+    assert 0 < len(recent) <= 15
+    assert all(match["patch"] == "16.17" for match in recent)
+    for match in recent:
+        assert match["series_id"]
+        assert match["game_number"] >= 1
+        assert match["result"] in {"W", "L"}
+        assert [pick["role"] for pick in match["champions"]] == list(ROLES)
+        assert len(match["champions"]) == 5
+
+    audit_cache = {}
+    for match in recent:
+        series_id = match["series_id"]
+        if series_id not in audit_cache:
+            audit_response = client.get(f"/api/series/{series_id}/audit")
+            assert audit_response.status_code == 200
+            audit_cache[series_id] = audit_response.json()
+        assert any(game["game_number"] == match["game_number"] for game in audit_cache[series_id]["games"])
+
+
+def test_team_dossier_patch_empty_and_side_last_n_filters(client, engine):
+    empty_response = client.get("/api/team/47351/dossier?season=2026&patch=999.99")
+    assert empty_response.status_code == 200
+    empty = empty_response.json()
+    assert empty["sample_size"] == 0
+    assert empty["recent_matches"] == []
+    assert empty["filters"]["fallback_used"] is False
+
+    response = client.get("/api/team/47351/dossier?season=2026&side=blue&last_n=2")
+    assert response.status_code == 200
+    dossier = response.json()
+    expected = engine._filter_team_games("47351", season="2026", side="blue", last_n=2)
+    assert dossier["sample_size"] == len(expected) == 2
+    assert dossier["filters"]["side"] == "blue"
+    assert dossier["filters"]["last_n"] == 2
+
+
 def test_fearless_lockout_respected_in_recommendations(engine):
     teams = engine.list_teams()
     opp_id = teams[1]["team_id"]

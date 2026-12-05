@@ -172,10 +172,11 @@ def team_dossier(
     season: str = Query(default="all", pattern="^(all|2025|2026)$"),
     side: str = Query(default="all", pattern="^(all|blue|red)$"),
     last_n: int = Query(default=0, ge=0, le=200),
+    patch: str = Query(default="all", max_length=20),
 ) -> dict[str, Any]:
     eng = get_engine()
     try:
-        return eng.get_team_dossier(team_id, season=season, side=side, last_n=last_n)
+        return eng.get_team_dossier(team_id, season=season, side=side, last_n=last_n, patch=patch)
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 

@@ -78,6 +78,18 @@ After deploying our live Render demo, I ran a disciplined walk-forward ML hypoth
 
 ---
 
+### Case Study #4: Patch Filter & Recent Match History Drill-Down (With Human-in-the-Loop Layout Catch)
+
+Coaches scouting an opponent before playoffs rarely want cross-meta noise—they need exact **Patch Filtering** (e.g., Patch `16.17` only) and a **Recent Match History** table that links straight into each game's 20-step Draft Audit.
+
+Delegating this sprint to **Junie in PyCharm 2026.3** delivered all **6 files** cleanly (`backend/app.py`, `backend/draft_engine.py`, `frontend/index.html`, `frontend/styles.css`, `frontend/app.js`, `tests/test_engine.py`) with **13/13 pytest passing**—including numeric patch sorting (`16.17` before `16.9`), async race-condition guards (`scoutRequest`/`auditRequest`), dynamic series `<option>` injection for non-featured series, and edge-case tests for empty patches.
+
+**Human-in-the-Loop Catch:** Live browser verification confirmed 0 console errors and working `Audit Draft ↗` drill-down (jumping straight from Cloud9 Kia's `2026-10-03` Patch `16.17` row into Game 4 of series `3000378`), while catching one real responsive layout flaw: Junie's `.recent-matches-table` had `min-width: 1050px`, pushing the rightmost `Audit Draft ↗` column off-screen into a horizontal scrollbar on laptop viewports. Removing the fixed min-width and letting the 5 drafted champions wrap cleanly into two compact rows eliminated all horizontal clipping.
+
+![Recent Match History & Draft Drill-Down filtered to Cloud9 Kia Patch 16.17](docs/images/recent_matches_patch_filter.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -89,5 +101,5 @@ After deploying our live Render demo, I ran a disciplined walk-forward ML hypoth
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 11 automated backend/API/ML/anti-leakage regression tests verified inside PyCharm & Junie.
+- `tests/test_engine.py` — 13 automated backend/API/ML/anti-leakage regression tests verified inside PyCharm & Junie.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

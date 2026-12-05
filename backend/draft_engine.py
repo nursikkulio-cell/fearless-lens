@@ -547,6 +547,7 @@ class ScoutingEngine:
         season: str = "all",
         side: str = "all",
         last_n: int = 0,
+        patch: str = "all",
     ) -> list[dict[str, Any]]:
         out = []
         for g in self.games:
@@ -556,6 +557,8 @@ class ScoutingEngine:
                 continue
             t_side = "blue" if g["blue_team_id"] == team_id else "red"
             if side in ("blue", "red") and t_side != side:
+                continue
+            if patch != "all" and g.get("patch", "") != patch:
                 continue
             out.append(g)
         if last_n > 0:
@@ -568,15 +571,67 @@ class ScoutingEngine:
         season: str = "all",
         side: str = "all",
         last_n: int = 0,
+        patch: str = "all",
     ) -> dict[str, Any]:
         if team_id not in self.teams:
             raise KeyError(f"Team {team_id} not found")
-        t_games = self._filter_team_games(team_id, season=season, side=side, last_n=last_n)
+        scoped_games = self._filter_team_games(team_id, season=season, side=side)
+        patch_counts = collections.Counter(g.get("patch", "") for g in scoped_games if g.get("patch"))
+
+        def patch_sort_key(value: str) -> tuple[bool, tuple[int, ...], str]:
+            parts = value.split(".")
+            if all(part.isdigit() for part in parts):
+                return True, tuple(int(part) for part in parts), value
+            return False, (), value
+
+        available_patches = [
+            {"patch": patch_name, "games": count}
+            for patch_name, count in sorted(patch_counts.items(), key=lambda item: patch_sort_key(item[0]), reverse=True)
+        ]
+        t_games = self._filter_team_games(team_id, season=season, side=side, patch=patch)
+        if last_n > 0:
+            t_games = t_games[-last_n:]
         # Fallback to all games if filter yields 0
         fallback_used = False
-        if not t_games:
+        if not t_games and patch == "all":
             t_games = self._filter_team_games(team_id, season="all", side="all", last_n=0)
             fallback_used = True
+
+        recent_matches = []
+        for g in sorted(
+            t_games,
+            key=lambda game: (game["started_at"], int(game["game_number"]), str(game["game_id"])),
+            reverse=True,
+        )[:15]:
+            team_side = "blue" if g["blue_team_id"] == team_id else "red"
+            opponent_side = "red" if team_side == "blue" else "blue"
+            champions_by_role = {
+                player["role"]: player.get("champion", "")
+                for player in g.get("players", [])
+                if player.get("team_id") == team_id
+            }
+            recent_matches.append(
+                {
+                    "series_id": g["series_id"],
+                    "game_id": g["game_id"],
+                    "game_number": g["game_number"],
+                    "date": g["started_at"][:10],
+                    "patch": g["patch"],
+                    "event": g["event"],
+                    "stage": g["stage"],
+                    "side": team_side,
+                    "opponent_id": g[f"{opponent_side}_team_id"],
+                    "opponent_name": g[f"{opponent_side}_team_name"],
+                    "result": "W" if g["winner_side"] == team_side else "L",
+                    "team_kills": g[f"{team_side}_kills"],
+                    "opp_kills": g[f"{opponent_side}_kills"],
+                    "duration_min": round(g["duration_s"] / 60.0, 1),
+                    "champions": [
+                        {"role": role, "champion": champions_by_role.get(role, "")}
+                        for role in ROLES
+                    ],
+                }
+            )
 
         n = len(t_games)
         wins = blue_g = blue_w = red_g = red_w = 0
@@ -859,7 +914,9 @@ class ScoutingEngine:
             "team_id": team_id,
             "name": self.teams[team_id]["name"],
             "elo": round(float(self.model_bundle["team_elo"].get(team_id, 1500.0))),
-            "filters": {"season": season, "side": side, "last_n": last_n, "fallback_used": fallback_used},
+            "filters": {"season": season, "side": side, "patch": patch, "last_n": last_n, "fallback_used": fallback_used},
+            "available_patches": available_patches,
+            "recent_matches": recent_matches,
             "sample_size": n,
             "summary": {
                 "games": n,

@@ -245,6 +245,9 @@
               <button class="pill" data-side="blue">Blue</button>
               <button class="pill" data-side="red">Red</button>
             </div>
+            <select id="scoutPatchSelect" class="scout-patch-select" aria-label="Filter scouting by patch">
+              <option value="all">All Patches</option>
+            </select>
           </div>
           <div class="toolbar-right">
             <span id="scoutSampleBadge" class="mono-chip gold">n = 0 games</span>
@@ -294,6 +297,16 @@
             </div>
           </div>
           <div id="rosterPoolsGrid" class="roster-pools-grid"></div>
+        </div>
+
+        <div class="card recent-matches-card">
+          <div class="panel-head">
+            <div>
+              <h3>Recent Match History &amp; Draft Drill-Down</h3>
+              <span class="muted">Latest filtered games with direct links to the full draft audit</span>
+            </div>
+          </div>
+          <div id="recentMatchesWrap"></div>
         </div>
       </section>
 

@@ -60,6 +60,7 @@ const state = {
   scoutTeamId: "",
   scoutSeason: "2026",
   scoutSide: "all",
+  scoutPatch: "all",
   scoutDossier: null,
   mapMode: "jungle-blue",
   // Audit tab state
@@ -67,6 +68,9 @@ const state = {
   auditData: null,
   auditGameIdx: 0,
 };
+
+let scoutRequest = 0;
+let auditRequest = 0;
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
 const riftMapImg = new Image();
@@ -485,8 +489,29 @@ async function applyDraftAction(champion, roleHint = "") {
 /* ==================== MACRO SCOUTING & SUMMONER'S RIFT MAP ==================== */
 
 async function loadAndRenderScouting() {
+  const request = ++scoutRequest;
   const tid = state.scoutTeamId || state.redTeamId || state.blueTeamId;
-  const d = await apiGet(`/api/team/${tid}/dossier?season=${state.scoutSeason}&side=${state.scoutSide}`);
+  const dossierUrl = () => {
+    const params = new URLSearchParams({
+      season: state.scoutSeason,
+      side: state.scoutSide,
+      patch: state.scoutPatch,
+    });
+    return `/api/team/${encodeURIComponent(tid)}/dossier?${params}`;
+  };
+  let d = await apiGet(dossierUrl());
+  if (request !== scoutRequest) return;
+  const availablePatches = Array.isArray(d.available_patches) ? d.available_patches : [];
+  if (state.scoutPatch !== "all" && !availablePatches.some((item) => item.patch === state.scoutPatch)) {
+    state.scoutPatch = "all";
+    d = await apiGet(dossierUrl());
+    if (request !== scoutRequest) return;
+  }
+  const patchSelect = document.getElementById("scoutPatchSelect");
+  patchSelect.innerHTML = `<option value="all">All Patches</option>${availablePatches
+    .map((item) => `<option value="${escapeHtml(item.patch)}">Patch ${escapeHtml(item.patch)} (${escapeHtml(item.games)})</option>`)
+    .join("")}`;
+  patchSelect.value = state.scoutPatch;
   state.scoutDossier = d;
 
   document.getElementById("scoutSampleBadge").textContent =
@@ -553,6 +578,31 @@ async function loadAndRenderScouting() {
       </div>`
     )
     .join("");
+
+  const recentMatches = Array.isArray(d.recent_matches) ? d.recent_matches : [];
+  document.getElementById("recentMatchesWrap").innerHTML = recentMatches.length
+    ? `<div class="recent-matches-table-wrap">
+        <table class="recent-matches-table">
+          <thead><tr><th>Date</th><th>Patch</th><th>Event</th><th>Opponent</th><th>Side</th><th>Score / Result</th><th>Drafted 5</th><th>Audit</th></tr></thead>
+          <tbody>${recentMatches.map((match) => {
+            const result = match.result === "W" ? "W" : "L";
+            const champions = (match.champions || []).map((pick) => `
+              <span class="recent-draft-pick"><span class="recent-draft-role">${escapeHtml(pick.role)}</span>${pick.champion ? championLink(pick.champion) : "—"}</span>`).join("");
+            return `
+              <tr>
+                <td>${escapeHtml(match.date)}</td>
+                <td>${escapeHtml(match.patch)}</td>
+                <td>${escapeHtml(match.event)}</td>
+                <td>${escapeHtml(match.opponent_name)}</td>
+                <td>${escapeHtml(match.side).toUpperCase()}</td>
+                <td><span class="recent-match-result ${result === "W" ? "win" : "loss"}">${result}</span><span class="recent-match-score">${escapeHtml(match.team_kills)}-${escapeHtml(match.opp_kills)} · ${escapeHtml(match.duration_min)}m</span></td>
+                <td><div class="recent-draft-picks">${champions}</div></td>
+                <td><button type="button" class="audit-draft-btn" data-audit-series="${escapeHtml(match.series_id)}" data-audit-game="${escapeHtml(match.game_number)}" data-audit-date="${escapeHtml(match.date)}" data-audit-event="${escapeHtml(match.event)}" data-audit-stage="${escapeHtml(match.stage)}">Audit Draft ↗</button></td>
+              </tr>`;
+          }).join("")}</tbody>
+        </table>
+      </div>`
+    : `<div class="recent-matches-empty">No recent matches for the selected filters.</div>`;
 
   drawRiftMap();
 }
@@ -848,14 +898,21 @@ function renderMethodology() {
 
 /* ==================== POST-SERIES DRAFT AUDIT & REPLAY ==================== */
 
-async function loadAndRenderAudit(seriesId = "") {
+async function loadAndRenderAudit(seriesId = "", gameNumber = null) {
   const sid = seriesId || state.auditSeriesId || document.getElementById("auditSeriesSelect").value;
   if (!sid) return;
+  const request = ++auditRequest;
   state.auditSeriesId = sid;
   document.getElementById("auditSeriesSelect").value = sid;
-  const data = await apiGet(`/api/series/${sid}/audit`);
+  const data = await apiGet(`/api/series/${encodeURIComponent(sid)}/audit`);
+  if (request !== auditRequest || state.auditSeriesId !== sid) return;
   state.auditData = data;
-  state.auditGameIdx = Math.min(state.auditGameIdx, Math.max(0, data.games.length - 1));
+  if (gameNumber !== null) {
+    const targetIndex = data.games.findIndex((game) => Number(game.game_number) === Number(gameNumber));
+    state.auditGameIdx = targetIndex >= 0 ? targetIndex : 0;
+  } else {
+    state.auditGameIdx = Math.min(state.auditGameIdx, Math.max(0, data.games.length - 1));
+  }
 
   document.getElementById("auditSeriesMeta").textContent =
     `${data.date} · ${data.event} (${data.stage}) · ${data.games.length} Games`;
@@ -863,6 +920,32 @@ async function loadAndRenderAudit(seriesId = "") {
   renderAuditGamesStrip();
   renderAuditSelectedGame();
 }
+
+async function openDraftAuditForMatch(button) {
+  const seriesId = button.dataset.auditSeries;
+  const gameNumber = Number(button.dataset.auditGame);
+  const select = document.getElementById("auditSeriesSelect");
+  if (!Array.from(select.options).some((option) => option.value === seriesId)) {
+    const option = document.createElement("option");
+    option.value = seriesId;
+    option.textContent = `${button.dataset.auditDate} · ${button.dataset.auditEvent} (${button.dataset.auditStage}) · Series ${seriesId}`;
+    select.add(option);
+  }
+  state.auditSeriesId = seriesId;
+  select.value = seriesId;
+
+  document.querySelectorAll(".nav-tab").forEach((tab) => tab.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.remove("active"));
+  document.querySelector('.nav-tab[data-tab="audit"]').classList.add("active");
+  document.getElementById("tab-audit").classList.add("active");
+
+  await loadAndRenderAudit(seriesId, gameNumber);
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-audit-series]");
+  if (button) await openDraftAuditForMatch(button);
+});
 
 function renderAuditGamesStrip() {
   const d = state.auditData;
@@ -1187,8 +1270,10 @@ async function init() {
   rSel.addEventListener("change", async () => {
     state.redTeamId = rSel.value;
     state.scoutTeamId = rSel.value;
+    state.scoutPatch = "all";
     sSel.value = rSel.value;
     await evaluateAndRenderDraft();
+    if (document.getElementById("tab-scouting").classList.contains("active")) await loadAndRenderScouting();
     if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
   });
   document.getElementById("swapTeamsBtn").addEventListener("click", async () => {
@@ -1255,6 +1340,7 @@ async function init() {
   // Scouting tab controls
   sSel.addEventListener("change", async () => {
     state.scoutTeamId = sSel.value;
+    state.scoutPatch = "all";
     await loadAndRenderScouting();
   });
   document.querySelectorAll("#scoutSeasonPills .pill").forEach((b) => {
@@ -1262,6 +1348,7 @@ async function init() {
       document.querySelectorAll("#scoutSeasonPills .pill").forEach((x) => x.classList.remove("active"));
       b.classList.add("active");
       state.scoutSeason = b.dataset.season;
+      state.scoutPatch = "all";
       await loadAndRenderScouting();
     });
   });
@@ -1272,6 +1359,10 @@ async function init() {
       state.scoutSide = b.dataset.side;
       await loadAndRenderScouting();
     });
+  });
+  document.getElementById("scoutPatchSelect").addEventListener("change", async (event) => {
+    state.scoutPatch = event.target.value;
+    await loadAndRenderScouting();
   });
   document.querySelectorAll(".map-toggles .pill").forEach((b) => {
     b.addEventListener("click", () => {

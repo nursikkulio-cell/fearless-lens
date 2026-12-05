@@ -8,7 +8,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 1. **Interactive Hard Fearless Draft War Room (BO3 / BO5)**
    - Authentic 20-step competitive pick/ban sequence with automatic **Hard Fearless Lockout** across Games 1–5.
-   - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
+   - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Macro Dominance, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
    - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, **Team Comp Balance** bonuses/penalties (`AP/AD split`, `Frontline`, `Engage`, `Waveclear`, `Scaling`), and synergy/counter tags.
    - **Live Team Comp Balance Widgets:** per-side AP/AD bar, archetype badge, and instant coach comp warnings (*Heavy AD*, *No Frontline*, *Low Hard Engage*).
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
@@ -20,10 +20,11 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
    - One-click **Fork from Step N** loads that exact series state (prior Fearless lockouts + draft steps `1..N-1`) straight into the War Room to test *"What if we drafted differently?"*.
 
 3. **Automated Macro Scouting & Summoner's Rift Tactical Map**
-   - Filter by Team, Season (2025 / 2026 / All), and Side (Blue / Red) with explicit sample sizes (`n`).
+   - Filter by Team, Season (2025 / 2026 / All), Side (Blue / Red), and exact **Patch** (`16.17`, `16.15`, `15.17`, etc., sorted newest-first) with explicit sample sizes (`n`).
    - **Coordinate-Based Jungler Pathing (1:30–5:30):** plots real GRID `(x, y)` opening clears over the official Summoner's Rift minimap split by Top-Start vs Bot-Start on Blue & Red side, plus 3:30–4:30 sector presence and 0–14 min early kill heatmaps.
    - **Objective & Lane Pressure Fingerprint:** Void Grubs vs First Dragon priority, Top vs Bot Scuttle control, Top/Mid/Bot turret plate share, and Fearless Game 1 / Game 2 / Game 3+ win-rate splits.
    - **Starting Roster Champion Pools:** auto-detected 5-role assignments with Games, W-L, WR%, Blind-Pick %, KDA, Signature badges, and Fearless risk flags.
+   - **Recent Match History & Draft Drill-Down:** latest 15 filtered matches with date, patch, event, opponent, side, score/duration, clickable 5-champ drafts, and one-click **`Audit Draft ↗`** jumping straight to that exact game in Draft Audit & Replay.
 
 4. **One-Click "How to Win" Coach Match Brief**
    - Head-to-head history, **Side-by-Side Macro Comparison Mirror Bars**, quantified win conditions (Macro Objective, Jungle Pathing, Fearless Pinch Target), Phase 1 priority ban script, signature power picks, and printable 1-page coach sheet.
