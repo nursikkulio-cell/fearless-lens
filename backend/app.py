@@ -81,6 +81,14 @@ def bootstrap() -> dict[str, Any]:
     }
 
 
+@app.get("/api/champion/{name}/profile")
+def champion_profile(name: str) -> dict[str, Any]:
+    try:
+        return get_engine().get_champion_profile(name)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
 @app.get("/api/team/{team_id}/dossier")
 def team_dossier(
     team_id: str,

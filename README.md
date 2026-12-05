@@ -27,6 +27,15 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 4. **One-Click "How to Win" Coach Match Brief**
    - Head-to-head history, **Side-by-Side Macro Comparison Mirror Bars**, quantified win conditions (Macro Objective, Jungle Pathing, Fearless Pinch Target), Phase 1 priority ban script, signature power picks, and printable 1-page coach sheet.
 
+5. **Champion Matchup & Synergy Explorer** *(Built with JetBrains Air & Junie inside PyCharm 2026.3)*
+   - Click any champion in Scouting tables or Draft Tendency cards to open a dark-theme profile modal with global pro WR, Blue vs Red splits, primary/flex roles, top pro players, best allied synergies (`n>=4`), and hardest counters (`n>=4`) with interactive drill-down.
+
+## Built with JetBrains Tools
+
+This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate). See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full AI-Powered Workflow Story, screenshots from PyCharm + Air/Junie, and verification walkthrough.
+
+![FearlessLens Post-Series Draft Audit](docs/images/draft_audit_v2.png)
+
 ## Walk-Forward ML Validation (Zero Leakage)
 
 Evaluated chronologically on the final 25% of valid pro matches (**387 out-of-sample 2026 games**, Feb–Oct 2026), computing every feature strictly from prior games:

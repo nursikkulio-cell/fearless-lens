@@ -416,6 +416,21 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 .pool-table td { padding: 5px 3px; border-bottom: 1px solid rgba(255,255,255,0.04); }
 .sig-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); margin-right: 4px; }
 
+/* Champion profile */
+.champion-link { background: none; border: 0; padding: 0; color: var(--blue); font: inherit; text-align: left; cursor: pointer; }
+.champion-link:hover { text-decoration: underline; }
+.champion-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.profile-dialog { margin: auto; width: min(760px, calc(100% - 32px)); max-height: 85vh; overflow-y: auto; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.profile-dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
+.profile-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.profile-header h2 { font-family: var(--font-display); }
+.profile-summary { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
+.profile-summary div { display: flex; flex-direction: column; gap: 3px; }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.profile-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.profile-row span:last-child { text-align: right; font-size: 11px; }
+.profile-error { color: var(--red); }
+
 /* Brief & Methodology */
 .brief-content { display: grid; gap: 14px; }
 .wc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

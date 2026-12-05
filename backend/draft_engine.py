@@ -193,6 +193,52 @@ class ScoutingEngine:
         out.sort(key=lambda x: (-x["presence"], -x["games"], x["name"]))
         return out
 
+    def get_champion_profile(self, name: str) -> dict[str, Any]:
+        if name not in self.champions:
+            raise KeyError(f"Unknown champion: {name}")
+
+        sides = {side: {"games": 0, "wins": 0} for side in ("blue", "red")}
+        players: dict[str, dict[str, Any]] = {}
+        for game in self.games:
+            for player in game.get("players") or []:
+                if player.get("champion") != name:
+                    continue
+                won = int(player["side"] == game["winner_side"])
+                side = sides[player["side"]]
+                side["games"] += 1
+                side["wins"] += won
+                pid = player["player_id"]
+                entry = players.setdefault(pid, {"player_id": pid, "player_name": player["player_name"], "games": 0, "wins": 0})
+                entry["games"] += 1
+                entry["wins"] += won
+
+        for entry in list(sides.values()) + list(players.values()):
+            entry["win_rate"] = _pct(entry["wins"], entry["games"])
+        top_players = sorted(
+            (p for p in players.values() if p["games"] >= 2),
+            key=lambda p: (-p["games"], -p["wins"], p["player_name"]),
+        )[:5]
+
+        synergies, counters = [], []
+        for key, (games, wins) in self.model_bundle.get("synergy", {}).items():
+            a, b = key.split("|", 1)
+            if games >= 4 and name in (a, b):
+                synergies.append({"champion": b if a == name else a, "games": games, "wins": wins, "win_rate": _pct(wins, games)})
+        for key, (games, wins) in self.model_bundle.get("counter", {}).items():
+            a, b = key.split("|", 1)
+            if games >= 4 and b == name and a != name:
+                counters.append({"champion": a, "games": games, "wins": wins, "win_rate": _pct(wins, games)})
+        for entries in (synergies, counters):
+            entries.sort(key=lambda p: (-p["wins"] / p["games"], -p["games"], p["champion"]))
+
+        games, wins = self.champ_global[name]
+        roles = self.champ_roles[name]
+        return {
+            "name": name, "games": games, "wins": wins, "win_rate": _pct(wins, games),
+            "primary_role": roles[0], "flex_roles": roles[1:], "sides": sides,
+            "top_players": top_players, "synergies": synergies[:5], "counters": counters[:5],
+        }
+
     def list_featured_series(self, team_id: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
         items = []
         for sid, glist in self.series_index.items():

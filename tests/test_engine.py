@@ -1,11 +1,14 @@
 """Unit & integration tests for FearlessLens analytics and Fearless Draft engine."""
 from __future__ import annotations
 
+import math
+
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
 from backend.draft_engine import DRAFT_SEQUENCE, ROLES, load_engine
+from backend.ml_model import DraftPredictor, FEATURE_NAMES
 
 
 @pytest.fixture(scope="module")
@@ -65,6 +68,52 @@ def test_ml_validation_metrics_present(engine):
     assert val["test_games"] >= 300
     assert 0.50 <= val["model_accuracy"] <= 0.85
     assert 0.15 <= val["model_brier"] <= 0.30
+
+
+def test_champion_profile_api(client, engine):
+    champion = next(c for c in engine.list_champions() if c["games"] >= 10)
+    response = client.get(f"/api/champion/{champion['name']}/profile")
+    assert response.status_code == 200
+    profile = response.json()
+    assert profile["name"] == champion["name"]
+    assert profile["games"] == champion["games"]
+    assert profile["wins"] == champion["wins"]
+    assert profile["win_rate"] == champion["win_rate"]
+    assert sum(side["games"] for side in profile["sides"].values()) == profile["games"]
+    assert sum(side["wins"] for side in profile["sides"].values()) == profile["wins"]
+    assert profile["primary_role"] == champion["primary_role"]
+    assert profile["flex_roles"] == champion["roles"][1:]
+    assert all(p["games"] >= 2 for p in profile["top_players"])
+    assert len(profile["top_players"]) <= 5
+    for key in ("synergies", "counters"):
+        assert len(profile[key]) <= 5
+        assert all(p["games"] >= 4 for p in profile[key])
+        assert [p["wins"] / p["games"] for p in profile[key]] == sorted(
+            (p["wins"] / p["games"] for p in profile[key]), reverse=True
+        )
+    for pair in profile["counters"]:
+        assert engine.model_bundle["counter"][f"{pair['champion']}|{champion['name']}"] == [pair["games"], pair["wins"]]
+    assert client.get("/api/champion/DefinitelyNotAChampion/profile").status_code == 404
+
+
+def test_partial_draft_five_slot_padding():
+    bundle = {
+        "feature_names": FEATURE_NAMES, "scaler_mean": [0] * len(FEATURE_NAMES),
+        "scaler_scale": [1] * len(FEATURE_NAMES), "coef": [0] * len(FEATURE_NAMES),
+        "intercept": 0, "team_elo": {"team": 1500}, "player_elo": {"player": 1700},
+        "team_form": {}, "player_champ": {"player|Champ": [5, 5]},
+        "player_top4": {"player": ["Champ"]}, "champ_stats": {"Champ": [12, 12]},
+        "synergy": {}, "counter": {},
+    }
+    predictor = DraftPredictor(bundle)
+    pick = {"champion": "Champ", "player_id": "player"}
+    empty = predictor._side_stats("team", [], [])
+    partial = predictor._side_stats("team", [pick], [])
+    full = predictor._side_stats("team", [pick] * 5, [])
+    assert empty["player_elo"] == 1500
+    for metric in ("player_elo", "comfort", "exp", "meta", "fearless"):
+        assert partial[metric] == pytest.approx((4 * empty[metric] + full[metric]) / 5)
+    assert partial["exp"] == pytest.approx((4 * 1.45 + math.log1p(5)) / 5)
 
 
 def test_api_endpoints(client):

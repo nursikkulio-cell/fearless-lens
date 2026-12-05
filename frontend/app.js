@@ -84,6 +84,56 @@ async function apiGet(path) {
   return r.json();
 }
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function championLink(name) {
+  return `<button type="button" class="champion-link" data-profile-champion="${escapeHtml(name)}">${escapeHtml(name)}</button>`;
+}
+
+let profileRequest = 0;
+async function openChampionProfile(name) {
+  const dialog = document.getElementById("championProfileDialog");
+  const title = document.getElementById("championProfileTitle");
+  const content = document.getElementById("championProfileContent");
+  const request = ++profileRequest;
+  title.textContent = name;
+  content.innerHTML = `<p class="muted">Loading champion profile…</p>`;
+  if (!dialog.open) dialog.showModal();
+  try {
+    const p = await apiGet(`/api/champion/${encodeURIComponent(name)}/profile`);
+    if (request !== profileRequest || !dialog.open) return;
+    title.innerHTML = `<span style="display:inline-flex;align-items:center;gap:10px;">${renderAvatarHtml(p.name || name)}<span>${escapeHtml(p.name || name)}</span></span>`;
+    const record = (x) => x && x.games != null ? `${escapeHtml(x.wins ?? "—")} wins / ${escapeHtml(x.games)} games · ${escapeHtml(x.win_rate ?? "—")}% WR` : "No data";
+    const list = (items, label) => Array.isArray(items) && items.length
+      ? items.map((x) => `<div class="profile-row"><span>${label(x)}</span><span>${record(x)}</span></div>`).join("")
+      : `<p class="muted">No data</p>`;
+    const roles = Array.isArray(p.flex_roles) ? p.flex_roles.join(", ") : p.flex_roles;
+    content.innerHTML = `
+      <div class="profile-summary">
+        <div><span class="muted">Overall</span><strong>${record(p)}</strong></div>
+        <div><span class="muted">Primary role</span><strong>${escapeHtml(p.primary_role || "—")}</strong></div>
+        <div><span class="muted">Flex roles</span><strong>${escapeHtml(roles || "—")}</strong></div>
+      </div>
+      <div class="profile-grid">
+        <section class="tend-box"><h4>Side splits</h4><div class="profile-row"><span>Blue</span><span>${record(p.sides?.blue)}</span></div><div class="profile-row"><span>Red</span><span>${record(p.sides?.red)}</span></div></section>
+        <section class="tend-box"><h4>Top players</h4>${list(p.top_players, (x) => escapeHtml(x.player_name))}</section>
+        <section class="tend-box"><h4>Synergies</h4>${list(p.synergies, (x) => championLink(x.champion))}</section>
+        <section class="tend-box"><h4>Counters</h4><p class="muted">Opponent win rate against ${escapeHtml(p.name || name)}</p>${list(p.counters, (x) => championLink(x.champion))}</section>
+      </div>`;
+  } catch (error) {
+    if (request === profileRequest && dialog.open) content.innerHTML = `<p class="profile-error">Unable to load champion profile. Please try again.</p>`;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("[data-profile-champion]");
+  if (link) openChampionProfile(link.dataset.profileChampion);
+});
+document.getElementById("championProfileClose").addEventListener("click", () => document.getElementById("championProfileDialog").close());
+document.getElementById("championProfileDialog").addEventListener("close", () => { profileRequest++; });
+
 async function apiPost(path, body) {
   const r = await fetch(path, {
     method: "POST",
@@ -419,12 +469,12 @@ async function loadAndRenderScouting() {
     items.length ? items.slice(0, 6).map((x) => `<div class="tend-row"><span>${fmt(x)[0]}</span><span class="mono-chip">${fmt(x)[1]}</span></div>`).join("") : `<div class="muted">No data</div>`;
 
   document.getElementById("draftTendenciesGrid").innerHTML = `
-    <div class="tend-box"><h4>Most Banned Against ${d.name}</h4>${rowList(dt.bans_against, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Most Banned By ${d.name}</h4>${rowList(dt.bans_by, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [x.champion, `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [x.champion, Object.entries(x.roles).map(([r,n]) => `${r}:${n}`).join(" ")])}</div>
-    <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.join(" + "), `${x.wins}-${x.games - x.wins} (${x.win_rate}%)`])}</div>
+    <div class="tend-box"><h4>Most Banned Against ${d.name}</h4>${rowList(dt.bans_against, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Most Banned By ${d.name}</h4>${rowList(dt.bans_by, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
+    <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [championLink(x.champion), Object.entries(x.roles).map(([r,n]) => `${r}:${n}`).join(" ")])}</div>
+    <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.map(championLink).join(" + "), `${x.wins}-${x.games - x.wins} (${x.win_rate}%)`])}</div>
   `;
 
   // Roster Champion Pools
@@ -446,7 +496,7 @@ async function loadAndRenderScouting() {
               .map(
                 (c) => `
               <tr>
-                <td>${c.signature ? `<span class="sig-dot" title="Signature pick"></span>` : ""}${c.champion}</td>
+                <td>${c.signature ? `<span class="sig-dot" title="Signature pick"></span>` : ""}${championLink(c.champion)}</td>
                 <td style="font-family:var(--font-mono)">${c.wins}-${c.losses}</td>
                 <td style="font-family:var(--font-mono);color:${c.win_rate >= 60 ? "var(--green)" : c.win_rate <= 40 ? "var(--red)" : "var(--text)"}">${c.win_rate}%</td>
                 <td style="font-family:var(--font-mono)">${c.blind_pct}%</td>
