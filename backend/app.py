@@ -1,12 +1,15 @@
 """FearlessLens — FastAPI Web Server & Coaching API."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
 import pathlib
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -14,6 +17,7 @@ from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, load_eng
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
+JUDGE_COOKIE = "fl_judge_access"
 
 app = FastAPI(
     title="FearlessLens — LoL Macro Scouting & Fearless Draft War Room",
@@ -26,6 +30,77 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _judge_token(code: str) -> str:
+    return hashlib.sha256(f"fearless-lens::{code}".encode("utf-8")).hexdigest()
+
+
+def _is_authorized(request: Request) -> bool:
+    code = os.environ.get("FEARLESS_JUDGE_CODE", "").strip()
+    if not code:
+        return True
+    expected = _judge_token(code)
+    cookie_val = request.cookies.get(JUDGE_COOKIE, "")
+    header_val = request.headers.get("x-judge-code", "")
+    return hmac.compare_digest(cookie_val, expected) or hmac.compare_digest(header_val, code)
+
+
+JUDGE_GATE_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FearlessLens — Hackathon Judge Preview</title>
+  <style>
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#060b14; color:#eef4ff; font-family:system-ui,-apple-system,sans-serif; }
+    .box { width:min(420px,92vw); background:#0c1424; border:1px solid rgba(148,179,224,0.22); border-radius:14px; padding:28px; box-shadow:0 20px 50px rgba(0,0,0,0.45); }
+    .badge { display:inline-block; font-size:11px; font-weight:700; letter-spacing:0.08em; padding:4px 9px; border-radius:999px; background:rgba(0,180,255,0.16); color:#00b4ff; margin-bottom:10px; }
+    h1 { margin:0 0 8px; font-size:22px; }
+    p { margin:0 0 18px; font-size:13.5px; color:#8ea2c4; line-height:1.5; }
+    input { width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid rgba(148,179,224,0.3); background:#121d33; color:#fff; font-size:14px; margin-bottom:12px; }
+    button { width:100%; padding:10px 14px; border-radius:8px; border:none; background:#00b4ff; color:#04101f; font-weight:700; font-size:14px; cursor:pointer; }
+    button:hover { filter:brightness(1.08); }
+    .err { color:#ff4655; font-size:12.5px; margin-bottom:10px; }
+    .foot { margin-top:14px; font-size:11.5px; color:#6b7f9f; }
+  </style>
+</head>
+<body>
+  <form class="box" method="post" action="/judge-login">
+    <span class="badge">SKY'S THE LIMIT 2026 · JUDGE PREVIEW</span>
+    <h1>FearlessLens</h1>
+    <p>Enter the Hackathon Judge Access Code provided in the Devpost submission to open the interactive LoL Macro Scouting &amp; Fearless Draft War Room.</p>
+    {error_html}
+    <input type="password" name="code" placeholder="Judge Access Code" autocomplete="off" required autofocus />
+    <button type="submit">Open Live Demo</button>
+    <div class="foot">Protected per GRID Hackathon Data License (Section 4b — Judges &amp; Organizers preview only).</div>
+  </form>
+</body>
+</html>"""
+
+
+@app.middleware("http")
+async def judge_gate_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in ("/api/health", "/judge-login") or _is_authorized(request):
+        return await call_next(request)
+    if path.startswith("/api/"):
+        return JSONResponse(status_code=401, content={"detail": "Judge access code required"})
+    return HTMLResponse(JUDGE_GATE_HTML.replace("{error_html}", ""), status_code=200)
+
+
+@app.post("/judge-login")
+def judge_login(code: str = Form(...)):
+    expected_code = os.environ.get("FEARLESS_JUDGE_CODE", "").strip()
+    if not expected_code or hmac.compare_digest(code.strip(), expected_code):
+        resp = RedirectResponse(url="/", status_code=303)
+        if expected_code:
+            resp.set_cookie(JUDGE_COOKIE, _judge_token(expected_code), httponly=True, samesite="lax", max_age=86400 * 30)
+        return resp
+    return HTMLResponse(
+        JUDGE_GATE_HTML.replace("{error_html}", '<div class="err">Invalid access code. Please check the Devpost test credentials.</div>'),
+        status_code=401,
+    )
 
 _ENGINE: ScoutingEngine | None = None
 
@@ -59,6 +134,8 @@ class DraftEvalRequest(BaseModel):
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     eng = get_engine()
+    if os.environ.get("FEARLESS_JUDGE_CODE", "").strip():
+        return {"status": "ok"}
     return {
         "status": "ok",
         "games_loaded": len(eng.games),

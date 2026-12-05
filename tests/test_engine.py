@@ -224,3 +224,16 @@ def test_api_endpoints(client):
     g0 = aud_json["games"][0]
     assert len(g0["timeline"]) >= 15
     assert g0["biggest_swing"] is not None
+
+
+def test_judge_access_gate(monkeypatch):
+    monkeypatch.setenv("FEARLESS_JUDGE_CODE", "test-secret-code")
+    c = TestClient(app)
+    assert c.get("/api/health").status_code == 200
+    assert c.get("/api/bootstrap").status_code == 401
+    assert "Judge Preview" in c.get("/").text
+    bad = c.post("/judge-login", data={"code": "wrong"}, follow_redirects=False)
+    assert bad.status_code == 401
+    ok = c.post("/judge-login", data={"code": "test-secret-code"}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert c.get("/api/bootstrap").status_code == 200
