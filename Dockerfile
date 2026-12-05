@@ -6,15 +6,15 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ backend/
-COPY frontend/ frontend/
-COPY LICENSE README.md ./
-
 ENV PYTHONPATH=/app
 
 # Optional ephemeral hackathon judge demo build (downloads from official Cloud9 repo,
 # parses aggregates, and immediately removes raw GRID files; never stored in git).
 ARG CLOUD_DEMO_BUILD=0
 RUN if [ "$CLOUD_DEMO_BUILD" = "1" ]; then python -m backend.cloud_bootstrap; fi
+
+COPY frontend/ frontend/
+COPY LICENSE README.md ./
 
 EXPOSE 8000
 

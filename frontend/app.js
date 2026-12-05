@@ -49,6 +49,7 @@ const state = {
   blueTeamId: "47351",
   redTeamId: "",
   gameNumber: 1,
+  firstPickSide: "blue",
   // Per-game history: { 1: [...champs], 2: [...champs], ... }
   seriesLockedByGame: {},
   // Current game draft actions stack: [{step, side, action, champion, role}]
@@ -72,6 +73,7 @@ const state = {
 let scoutRequest = 0;
 let auditRequest = 0;
 let draftEvalRequest = 0;
+let briefRequest = 0;
 const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
@@ -184,6 +186,30 @@ function teamById(tid) {
   return (state.bootstrap?.teams || []).find((t) => t.team_id === tid);
 }
 
+function getActiveDraftSequence(firstPickSide = state.firstPickSide) {
+  const sequence = firstPickSide === "red"
+    ? state.bootstrap?.draft_sequence_red
+    : state.bootstrap?.draft_sequence;
+  if (sequence) return sequence;
+  return (state.bootstrap?.draft_sequence || []).map((turn) => firstPickSide === "red"
+    ? {
+      ...turn,
+      side: turn.side === "blue" ? "red" : "blue",
+      slot: `${turn.slot.startsWith("B") ? "R" : "B"}${turn.slot.slice(1)}`,
+    }
+    : turn);
+}
+
+function updateFirstPickControls() {
+  document.querySelectorAll("#firstPickPills .pill").forEach((button) => {
+    button.classList.toggle("active", button.dataset.firstpick === state.firstPickSide);
+  });
+  const blueHint = document.getElementById("blueDraftHint");
+  const redHint = document.getElementById("redDraftHint");
+  if (blueHint) blueHint.textContent = state.firstPickSide === "blue" ? "First Pick (B1)" : "Counter Pick (B5)";
+  if (redHint) redHint.textContent = state.firstPickSide === "red" ? "First Pick (R1)" : "Counter Pick (R5)";
+}
+
 function cloneDraftData(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -203,6 +229,9 @@ function normalizeScenario(value) {
   if (typeof value.id !== "string" || !value.id.trim() || value.id.length > 120) return null;
   if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 160) return null;
   if (typeof value.notes !== "string" || value.notes.length > 4000) return null;
+  const inferredFirstPick = Array.isArray(value.history) && value.history[0]?.side === "red" ? "red" : "blue";
+  const firstPickSide = value.firstPickSide == null ? inferredFirstPick : value.firstPickSide;
+  if (!["blue", "red"].includes(firstPickSide)) return null;
   if (!teams.has(String(value.blueTeamId)) || !teams.has(String(value.redTeamId))) return null;
   if (!Number.isInteger(value.gameNumber) || value.gameNumber < 1 || value.gameNumber > 5) return null;
   const savedAt = new Date(value.savedAt);
@@ -215,10 +244,11 @@ function normalizeScenario(value) {
   }
   if (!Array.isArray(value.history) || value.history.length > 20) return null;
   const history = [];
+  const sequence = getActiveDraftSequence(firstPickSide);
   for (let index = 0; index < value.history.length; index++) {
     const item = value.history[index];
-    const expected = state.bootstrap?.draft_sequence?.[index];
-    if (!item || typeof item !== "object" || !expected || !["blue", "red"].includes(item.side) || item.action !== expected.action) return null;
+    const expected = sequence[index];
+    if (!item || typeof item !== "object" || !expected || item.side !== expected.side || item.action !== expected.action) return null;
     if (typeof item.champion !== "string" || !champions.has(item.champion)) return null;
     const role = item.role == null ? "" : item.role;
     if (typeof role !== "string" || (role && !roles.includes(role))) return null;
@@ -233,6 +263,7 @@ function normalizeScenario(value) {
     blueTeamId: String(value.blueTeamId),
     redTeamId: String(value.redTeamId),
     gameNumber: value.gameNumber,
+    firstPickSide,
     seriesLockedByGame,
     history,
   };
@@ -327,6 +358,7 @@ function saveCurrentScenario() {
     blueTeamId: state.blueTeamId,
     redTeamId: state.redTeamId,
     gameNumber: state.gameNumber,
+    firstPickSide: state.firstPickSide,
     seriesLockedByGame: cloneDraftData(state.seriesLockedByGame),
     history: cloneDraftData(state.history),
   });
@@ -352,10 +384,12 @@ async function loadSavedScenario(id) {
   state.blueTeamId = scenario.blueTeamId;
   state.redTeamId = scenario.redTeamId;
   state.gameNumber = scenario.gameNumber;
+  state.firstPickSide = scenario.firstPickSide || "blue";
   state.seriesLockedByGame = cloneDraftData(scenario.seriesLockedByGame);
   state.history = cloneDraftData(scenario.history);
   document.getElementById("blueTeamSelect").value = state.blueTeamId;
   document.getElementById("redTeamSelect").value = state.redTeamId;
+  updateFirstPickControls();
   document.getElementById("scenarioNameInput").value = scenario.name;
   document.getElementById("scenarioNotesInput").value = scenario.notes;
   setPlaybookStatus(`Loaded “${scenario.name}”.`);
@@ -429,6 +463,7 @@ async function evaluateAndRenderDraft() {
   const res = await apiPost("/api/draft/evaluate", {
     blue_team_id: state.blueTeamId,
     red_team_id: state.redTeamId,
+    first_pick_side: state.firstPickSide,
     game_number: state.gameNumber,
     fearless_locked: locked,
     blue_bans: blueBans,
@@ -486,6 +521,7 @@ function renderDraftUI(ev) {
   document.getElementById("redBoardTitle").textContent = redTeam?.name || "Red";
   document.getElementById("pinchBlueTitle").textContent = `${blueTeam?.name || "Blue"} Pool Health`;
   document.getElementById("pinchRedTitle").textContent = `${redTeam?.name || "Red"} Pool Health`;
+  updateFirstPickControls();
 
   const pred = ev.prediction;
   document.getElementById("wbBlueElo").textContent = `Elo ${pred.blue_elo}`;
@@ -517,9 +553,10 @@ function renderDraftUI(ev) {
   const fStrip = document.getElementById("factorStrip");
   fStrip.innerHTML = Object.entries(pred.breakdown_pp)
     .map(([k, v]) => {
-      const sign = v > 0 ? "+" : "";
-      const cls = v > 0.15 ? "pos" : v < -0.15 ? "neg" : "";
-      return `<span class="factor-pill ${cls}">${labels[k] || k}: ${sign}${v.toFixed(1)} pp</span>`;
+      const val = Math.abs(v) < 0.05 ? 0 : v;
+      const sign = val > 0 ? "+" : "";
+      const cls = val > 0.15 ? "pos" : val < -0.15 ? "neg" : "";
+      return `<span class="factor-pill ${cls}">${labels[k] || k}: ${sign}${val.toFixed(1)} pp</span>`;
     })
     .join("");
 
@@ -750,7 +787,7 @@ function renderChampGrid() {
 
 async function applyDraftAction(champion, roleHint = "") {
   if (state.history.length >= 20) return;
-  const turn = state.bootstrap.draft_sequence[state.history.length];
+  const turn = getActiveDraftSequence()[state.history.length];
   state.history.push({
     step: turn.step,
     side: turn.side,
@@ -1036,16 +1073,23 @@ function drawRiftMap() {
 /* ==================== HOW TO WIN COACH BRIEF ==================== */
 
 async function loadAndRenderBrief() {
-  const data = await apiGet(`/api/matchup/how-to-win?our_team_id=${state.blueTeamId}&opp_team_id=${state.redTeamId}`);
-  document.getElementById("briefHeadline").textContent =
-    `How to Win: ${data.our_team.name} vs ${data.opp_team.name}`;
+  const request = ++briefRequest;
+  const ourTeamId = state.blueTeamId;
+  const oppTeamId = state.redTeamId;
+  const headline = document.getElementById("briefHeadline");
+  const content = document.getElementById("briefContent");
+  content.innerHTML = `<div class="card muted">Loading pre-series coach brief…</div>`;
+  try {
+    const data = await apiGet(`/api/matchup/how-to-win?our_team_id=${encodeURIComponent(ourTeamId)}&opp_team_id=${encodeURIComponent(oppTeamId)}`);
+    if (request !== briefRequest) return;
+    headline.textContent = `How to Win: ${data.our_team.name} vs ${data.opp_team.name}`;
 
-  const h2h = data.head_to_head;
-  document.getElementById("briefContent").innerHTML = `
+    const h2h = data.head_to_head;
+    content.innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${h2h.our_wins} – ${h2h.opp_wins}</div><div class="kpi-sub">Total ${h2h.games} pro games</div></div>
-      <div class="kpi-card"><div class="kpi-label">${data.our_team.name} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${data.pre_draft_odds.our_blue_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${data.opp_team.name} (Red)</div></div>
-      <div class="kpi-card"><div class="kpi-label">${data.our_team.name} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${data.pre_draft_odds.our_red_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${data.opp_team.name} (Blue)</div></div>
+      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${data.pre_draft_odds.our_blue_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Red)</div></div>
+      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${data.pre_draft_odds.our_red_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Blue)</div></div>
       <div class="kpi-card"><div class="kpi-label">Fearless G3+ Edge</div><div class="kpi-val">${data.our_fearless_splits["G3+"].win_rate}% vs ${data.opp_fearless_splits["G3+"].win_rate}%</div><div class="kpi-sub">Our G3+ vs Opp G3+ WR</div></div>
     </div>
 
@@ -1054,9 +1098,9 @@ async function loadAndRenderBrief() {
         .map(
           (w) => `
         <div class="wc-card">
-          <div class="wc-badge">${w.badge}</div>
-          <h3>${w.title}</h3>
-          <p class="muted" style="color:#c9d8f2;font-size:13px;">${w.detail}</p>
+          <div class="wc-badge">${escapeHtml(w.badge)}</div>
+          <h3>${escapeHtml(w.title)}</h3>
+          <p class="muted" style="color:#c9d8f2;font-size:13px;">${escapeHtml(w.detail)}</p>
         </div>`
         )
         .join("")}
@@ -1065,8 +1109,8 @@ async function loadAndRenderBrief() {
     <div class="card">
       <div class="panel-head">
         <div>
-          <h3>Side-by-Side Macro Comparison: ${data.our_team.name} vs ${data.opp_team.name}</h3>
-          <span class="muted">2026 pro sample · ${data.our_team.name} (n=${data.our_team.sample}) vs ${data.opp_team.name} (n=${data.opp_team.sample})</span>
+          <h3>Side-by-Side Macro Comparison: ${escapeHtml(data.our_team.name)} vs ${escapeHtml(data.opp_team.name)}</h3>
+          <span class="muted">2026 pro sample · ${escapeHtml(data.our_team.name)} (n=${data.our_team.sample}) vs ${escapeHtml(data.opp_team.name)} (n=${data.opp_team.sample})</span>
         </div>
       </div>
       <div class="mirror-list">
@@ -1076,7 +1120,7 @@ async function loadAndRenderBrief() {
           <div class="mirror-row">
             <span class="mirror-val blue">${m.our}${m.unit}</span>
             <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${Math.min(100, m.our)}%"></div></div>
-            <span class="mirror-lbl">${m.metric}</span>
+            <span class="mirror-lbl">${escapeHtml(m.metric)}</span>
             <div class="mirror-track"><div class="mirror-fill-red" style="width:${Math.min(100, m.opp)}%"></div></div>
             <span class="mirror-val red">${m.opp}${m.unit}</span>
           </div>`
@@ -1087,21 +1131,21 @@ async function loadAndRenderBrief() {
 
     <div class="brief-two">
       <div class="card">
-        <h3>Phase 1 Priority Ban Targets (Deny ${data.opp_team.name})</h3>
+        <h3>Phase 1 Priority Ban Targets (Deny ${escapeHtml(data.opp_team.name)})</h3>
         <div style="margin-top:8px;">
           ${data.priority_bans
             .map(
-              (b) => `<div class="tend-row"><span><strong>${b.champion}</strong> <span class="role-tag">${b.role}</span> ${b.player}</span><span class="mono-chip" style="color:var(--red)">${b.record}</span></div>`
+              (b) => `<div class="tend-row"><span>${championLink(b.champion)} <span class="role-tag">${escapeHtml(b.role)}</span> ${escapeHtml(b.player)}</span><span class="mono-chip" style="color:var(--red)">${escapeHtml(b.record)}</span></div>`
             )
             .join("")}
         </div>
       </div>
       <div class="card">
-        <h3>${data.our_team.name} Signature Power Picks</h3>
+        <h3>${escapeHtml(data.our_team.name)} Signature Power Picks</h3>
         <div style="margin-top:8px;">
           ${data.our_power_picks
             .map(
-              (p) => `<div class="tend-row"><span><strong>${p.champion}</strong> <span class="role-tag">${p.role}</span> ${p.player}</span><span class="mono-chip" style="color:var(--green)">${p.record}</span></div>`
+              (p) => `<div class="tend-row"><span>${championLink(p.champion)} <span class="role-tag">${escapeHtml(p.role)}</span> ${escapeHtml(p.player)}</span><span class="mono-chip" style="color:var(--green)">${escapeHtml(p.record)}</span></div>`
             )
             .join("")}
         </div>
@@ -1110,20 +1154,25 @@ async function loadAndRenderBrief() {
 
     <div class="card">
       <h3>Recent Head-to-Head Games &amp; Side Notes</h3>
-      <p class="muted" style="margin:6px 0 10px;">${data.side_note}</p>
+      <p class="muted" style="margin:6px 0 10px;">${escapeHtml(data.side_note)}</p>
       ${
         h2h.recent.length
           ? `<table class="metric-table"><thead><tr><th>Date</th><th>Event</th><th>Game</th><th>Patch</th><th>Our Side</th><th>Winner</th></tr></thead><tbody>
               ${h2h.recent
                 .map(
-                  (g) => `<tr><td style="font-family:var(--font-mono)">${g.date}</td><td>${g.event}</td><td>G${g.game_number}</td><td>${g.patch}</td><td>${g.our_side.toUpperCase()}</td><td><strong>${g.winner}</strong></td></tr>`
+                  (g) => `<tr><td style="font-family:var(--font-mono)">${escapeHtml(g.date)}</td><td>${escapeHtml(g.event)}</td><td>G${escapeHtml(g.game_number)}</td><td>${escapeHtml(g.patch)}</td><td>${escapeHtml(g.our_side).toUpperCase()}</td><td><strong>${escapeHtml(g.winner)}</strong></td></tr>`
                 )
                 .join("")}
             </tbody></table>`
           : `<div class="muted">No direct head-to-head games between these two teams in the 2025–2026 GRID dataset.</div>`
       }
     </div>
-  `;
+    `;
+  } catch (error) {
+    if (request !== briefRequest) return;
+    headline.textContent = "How to Win Brief";
+    content.innerHTML = `<div class="card muted">Unable to load the pre-series coach brief. Please try again.</div>`;
+  }
 }
 
 /* ==================== METHODOLOGY TAB ==================== */
@@ -1417,10 +1466,12 @@ async function forkAuditAtStep(targetStep) {
   const d = state.auditData;
   if (!d) return;
   const g = d.games[state.auditGameIdx];
+  const firstStep = g.timeline.find((step) => step.step === 1);
 
   // Configure War Room with exact matchup, prior Fearless lockouts, and steps 1..(targetStep-1)
   state.blueTeamId = g.blue_team_id;
   state.redTeamId = g.red_team_id;
+  state.firstPickSide = firstStep?.side === "red" ? "red" : "blue";
   document.getElementById("blueTeamSelect").value = state.blueTeamId;
   document.getElementById("redTeamSelect").value = state.redTeamId;
 
@@ -1557,10 +1608,26 @@ async function init() {
     state.redTeamId = tmp;
     bSel.value = state.blueTeamId;
     rSel.value = state.redTeamId;
+    state.scoutTeamId = state.redTeamId;
+    state.scoutPatch = "all";
+    sSel.value = state.scoutTeamId;
     await evaluateAndRenderDraft();
+    if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
+    if (document.getElementById("tab-scouting").classList.contains("active")) await loadAndRenderScouting();
   });
 
   // Draft controls
+  document.querySelectorAll("#firstPickPills .pill").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const nextSide = button.dataset.firstpick;
+      if (!["blue", "red"].includes(nextSide) || nextSide === state.firstPickSide) return;
+      if (state.history.length && !window.confirm("Changing first pick order clears the current game's draft actions. Prior-game Fearless lockouts will be kept. Continue?")) return;
+      if (state.history.length) state.history = [];
+      state.firstPickSide = nextSide;
+      updateFirstPickControls();
+      await evaluateAndRenderDraft();
+    });
+  });
   document.querySelectorAll("#gamePills .pill").forEach((p) => {
     p.addEventListener("click", async () => {
       state.gameNumber = Number(p.dataset.game);
@@ -1589,8 +1656,10 @@ async function init() {
   });
   document.getElementById("resetSeriesBtn").addEventListener("click", async () => {
     state.gameNumber = 1;
+    state.firstPickSide = "blue";
     state.seriesLockedByGame = {};
     state.history = [];
+    updateFirstPickControls();
     await evaluateAndRenderDraft();
   });
   document.getElementById("clearLockoutsBtn").addEventListener("click", async () => {

@@ -57,6 +57,13 @@
               <button class="pill" data-game="4">G4</button>
               <button class="pill" data-game="5">G5</button>
             </div>
+            <div class="first-pick-group">
+              <span class="toolbar-label">FIRST PICK</span>
+              <div class="game-pills" id="firstPickPills">
+                <button class="pill active" data-firstpick="blue" type="button">Blue</button>
+                <button class="pill" data-firstpick="red" type="button">Red</button>
+              </div>
+            </div>
             <button id="lockGameBtn" class="btn btn-gold" title="Move current picks into Fearless Lockout and advance to next game">
               Lock Picks &rarr; Next Game
             </button>
@@ -107,7 +114,7 @@
                 <span class="side-badge blue">BLUE SIDE</span>
                 <h3 id="blueBoardTitle">Cloud9 Kia</h3>
               </div>
-              <span class="sub-hint">First Pick (B1)</span>
+              <span class="sub-hint" id="blueDraftHint">First Pick (B1)</span>
             </div>
             <div class="ban-row" id="blueBansRow"></div>
             <div class="pick-list" id="bluePicksList"></div>
@@ -150,7 +157,7 @@
                 <span class="side-badge red">RED SIDE</span>
                 <h3 id="redBoardTitle">LYON</h3>
               </div>
-              <span class="sub-hint">Counter Pick (R5)</span>
+              <span class="sub-hint" id="redDraftHint">Counter Pick (R5)</span>
             </div>
             <div class="ban-row" id="redBansRow"></div>
             <div class="pick-list" id="redPicksList"></div>

@@ -106,6 +106,18 @@ In our fifth PyCharm 2026.3 + **JetBrains Air / Junie** sprint, Junie shipped **
 
 ---
 
+### Case Study #6: Season 2026 "First Selection" (Red-First-Pick) & Production QA Hardening
+
+Auditing all 1,697 GRID pro games surfaced a major Season 2026 competitive League of Legends rule change: **240 pro games in 2026** used **First Selection**, letting the Red-side team hold First Pick (mirroring the entire 20-step draft order `Blue ↔ Red` in 238/239 20-step Red-first games).
+
+In a final PyCharm 2026.3 + **JetBrains Air / Junie** hardening sprint (**8 files changed**, **17/17 pytest passing**), Junie shipped:
+- **Full Season 2026 First Selection Support:** Mirrored 20-step turn generator `get_draft_sequence("red")`, live `FIRST PICK: Blue / Red` toggle in the War Room toolbar, auto-detection when forking any Red-first-pick pro game from `Draft Audit & Replay`, and persistence inside Draft Playbook scenarios.
+- **Live QA Bug Fixes:** Eliminated `-0.0 pp` formatting in the factor strip, fixed `Swap Teams` (`⇄`) to immediately refresh active `How to Win Brief` and `Scouting` tabs, added a race-condition guard + clickable `championLink(...)` drill-down inside the Coach Brief, added `Cache-Control: no-cache` on `/` and `/static/*`, and optimized `Dockerfile` layer ordering so frontend updates reuse the cached GRID bootstrap layer on Render.
+
+![FearlessLens War Room showing Season 2026 First Selection (Red First Pick) forked at Step 8](docs/images/war_room_first_selection.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -117,5 +129,5 @@ In our fifth PyCharm 2026.3 + **JetBrains Air / Junie** sprint, Junie shipped **
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 14 automated backend/API/ML/anti-leakage/flex-swap regression tests verified inside PyCharm & Junie.
+- `tests/test_engine.py` — 17 automated backend/API/ML/anti-leakage/flex-swap/2026-first-selection regression tests verified inside PyCharm & Junie.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

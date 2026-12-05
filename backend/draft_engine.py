@@ -39,6 +39,21 @@ DRAFT_SEQUENCE: list[dict[str, Any]] = [
 ]
 
 
+def get_draft_sequence(first_pick_side: str = "blue") -> list[dict[str, Any]]:
+    if first_pick_side == "blue":
+        return DRAFT_SEQUENCE
+    if first_pick_side != "red":
+        raise ValueError("first_pick_side must be 'blue' or 'red'")
+    return [
+        {
+            **turn,
+            "side": "red" if turn["side"] == "blue" else "blue",
+            "slot": ("R" if turn["slot"].startswith("B") else "B") + turn["slot"][1:],
+        }
+        for turn in DRAFT_SEQUENCE
+    ]
+
+
 def _pct(num: float, den: float) -> float:
     return round(100.0 * num / den, 1) if den > 0 else 0.0
 
@@ -1058,8 +1073,10 @@ class ScoutingEngine:
         blue_picks: list[dict[str, str]],
         red_picks: list[dict[str, str]],
         step_index: int,
+        first_pick_side: str = "blue",
     ) -> dict[str, Any]:
         """Score current draft state, compute Pinch Radar, and rank Top 6 AI Ban/Pick actions."""
+        draft_sequence = get_draft_sequence(first_pick_side)
         locked_set = set(fearless_locked)
         blue_roster = self.team_rosters.get(blue_team_id, {})
         red_roster = self.team_rosters.get(red_team_id, {})
@@ -1110,7 +1127,7 @@ class ScoutingEngine:
 
         # Next action recommendations
         recommendations: list[dict[str, Any]] = []
-        current_turn = DRAFT_SEQUENCE[step_index] if 0 <= step_index < len(DRAFT_SEQUENCE) else None
+        current_turn = draft_sequence[step_index] if 0 <= step_index < len(draft_sequence) else None
 
         if current_turn:
             act_side = current_turn["side"]
@@ -1337,8 +1354,9 @@ class ScoutingEngine:
         return {
             "game_number": game_number,
             "step_index": step_index,
+            "first_pick_side": first_pick_side,
             "current_turn": current_turn,
-            "is_complete": step_index >= len(DRAFT_SEQUENCE),
+            "is_complete": step_index >= len(draft_sequence),
             "prediction": pred,
             "blue_picks": b_picks,
             "red_picks": r_picks,

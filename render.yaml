@@ -3,6 +3,7 @@ services:
     name: fearless-lens
     runtime: docker
     plan: free
+    autoDeploy: true
     region: oregon
     healthCheckPath: /api/health
     dockerContext: .

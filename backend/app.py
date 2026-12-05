@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, load_engine
+from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, get_draft_sequence, load_engine
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
@@ -83,10 +83,14 @@ JUDGE_GATE_HTML = """<!DOCTYPE html>
 async def judge_gate_middleware(request: Request, call_next):
     path = request.url.path
     if path in ("/api/health", "/judge-login") or _is_authorized(request):
-        return await call_next(request)
-    if path.startswith("/api/"):
-        return JSONResponse(status_code=401, content={"detail": "Judge access code required"})
-    return HTMLResponse(JUDGE_GATE_HTML.replace("{error_html}", ""), status_code=200)
+        response = await call_next(request)
+    elif path.startswith("/api/"):
+        response = JSONResponse(status_code=401, content={"detail": "Judge access code required"})
+    else:
+        response = HTMLResponse(JUDGE_GATE_HTML.replace("{error_html}", ""), status_code=200)
+    if path == "/" or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.post("/judge-login")
@@ -122,6 +126,7 @@ class PickEntry(BaseModel):
 class DraftEvalRequest(BaseModel):
     blue_team_id: str
     red_team_id: str
+    first_pick_side: str = Field(default="blue", pattern="^(blue|red)$")
     game_number: int = Field(default=1, ge=1, le=5)
     fearless_locked: list[str] = Field(default_factory=list)
     blue_bans: list[str] = Field(default_factory=list)
@@ -152,6 +157,7 @@ def bootstrap() -> dict[str, Any]:
         "teams": eng.list_teams(),
         "champions": eng.list_champions(),
         "draft_sequence": DRAFT_SEQUENCE,
+        "draft_sequence_red": get_draft_sequence("red"),
         "roles": list(ROLES),
         "featured_series": eng.list_featured_series(limit=35),
         "model_validation": eng.model_bundle["validation"],
@@ -194,6 +200,7 @@ def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
         blue_picks=[p.model_dump() for p in req.blue_picks],
         red_picks=[p.model_dump() for p in req.red_picks],
         step_index=req.step_index,
+        first_pick_side=req.first_pick_side,
     )
 
 

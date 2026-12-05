@@ -7,7 +7,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 ## Key Capabilities
 
 1. **Interactive Hard Fearless Draft War Room (BO3 / BO5)**
-   - Authentic 20-step competitive pick/ban sequence with automatic **Hard Fearless Lockout** across Games 1–5.
+   - Authentic 20-step competitive pick/ban sequence with automatic **Hard Fearless Lockout** across Games 1–5 AND full **Season 2026 First Selection (`First Pick: Blue / Red`)** support (covering all 240 Red-first-pick pro games in the 2026 GRID dataset).
    - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Macro Dominance, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
    - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, **Team Comp Balance** bonuses/penalties (`AP/AD split`, `Frontline`, `Engage`, `Waveclear`, `Scaling`), and synergy/counter tags.
    - **Live Team Comp Balance Widgets:** per-side AP/AD bar, archetype badge, and instant coach comp warnings (*Heavy AD*, *No Frontline*, *Low Hard Engage*).
@@ -37,6 +37,8 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 ## Built with JetBrains Tools
 
 This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate). See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full AI-Powered Workflow Story, screenshots from PyCharm + Air/Junie, and verification walkthrough.
+
+![FearlessLens Hard Fearless War Room with Season 2026 First Selection Red-First-Pick](docs/images/war_room_first_selection.png)
 
 ![FearlessLens Post-Series Draft Audit](docs/images/draft_audit_v2.png)
 

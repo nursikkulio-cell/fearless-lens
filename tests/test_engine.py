@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
-from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, load_engine
+from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, get_draft_sequence, load_engine
 from backend.ml_model import ChronologicalTracker, DraftPredictor, FEATURE_NAMES, _bayes_rate
 
 
@@ -361,6 +361,56 @@ def test_api_endpoints(client):
     g0 = aud_json["games"][0]
     assert len(g0["timeline"]) >= 15
     assert g0["biggest_swing"] is not None
+
+
+def test_red_first_draft_sequence_mirrors_all_steps():
+    blue_sequence = get_draft_sequence("blue")
+    red_sequence = get_draft_sequence("red")
+    assert blue_sequence is DRAFT_SEQUENCE
+    assert len(red_sequence) == 20
+    for blue_turn, red_turn in zip(blue_sequence, red_sequence):
+        assert red_turn["step"] == blue_turn["step"]
+        assert red_turn["phase"] == blue_turn["phase"]
+        assert red_turn["action"] == blue_turn["action"]
+        assert red_turn["side"] == ("red" if blue_turn["side"] == "blue" else "blue")
+        assert red_turn["slot"] == ("R" if blue_turn["slot"].startswith("B") else "B") + blue_turn["slot"][1:]
+    assert red_sequence[0]["side"] == "red" and red_sequence[0]["action"] == "ban" and red_sequence[0]["slot"] == "RB1"
+    assert red_sequence[6]["side"] == "red" and red_sequence[6]["action"] == "pick" and red_sequence[6]["slot"] == "R1"
+    assert red_sequence[19]["side"] == "blue" and red_sequence[19]["action"] == "pick" and red_sequence[19]["slot"] == "B5"
+
+
+def test_red_first_draft_evaluation_recommends_blue_at_step_seven(client, engine):
+    response = client.post("/api/draft/evaluate", json={
+        "blue_team_id": "47351",
+        "red_team_id": engine.list_teams()[1]["team_id"],
+        "first_pick_side": "red",
+        "step_index": 7,
+        "blue_bans": [],
+        "red_bans": [],
+        "blue_picks": [],
+        "red_picks": [],
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["first_pick_side"] == "red"
+    assert result["current_turn"]["side"] == "blue"
+    assert result["current_turn"]["action"] == "pick"
+    assert result["current_turn"]["slot"] == "B1"
+    assert result["recommendations"]
+
+    invalid = client.post("/api/draft/evaluate", json={
+        "blue_team_id": "47351",
+        "red_team_id": engine.list_teams()[1]["team_id"],
+        "first_pick_side": "purple",
+    })
+    assert invalid.status_code == 422
+
+
+def test_frontend_shell_and_static_assets_are_not_cached(client):
+    for path in ("/", "/static/app.js", "/static/styles.css"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache"
 
 
 def test_judge_access_gate(monkeypatch):
