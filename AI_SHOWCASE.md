@@ -113,6 +113,7 @@ Auditing all 1,697 GRID pro games surfaced a major Season 2026 competitive Leagu
 In a final PyCharm 2026.3 + **JetBrains Air / Junie** hardening sprint (**8 files changed**, **17/17 pytest passing**), Junie shipped:
 - **Full Season 2026 First Selection Support:** Mirrored 20-step turn generator `get_draft_sequence("red")`, live `FIRST PICK: Blue / Red` toggle in the War Room toolbar, auto-detection when forking any Red-first-pick pro game from `Draft Audit & Replay`, and persistence inside Draft Playbook scenarios.
 - **Live QA Bug Fixes:** Eliminated `-0.0 pp` formatting in the factor strip, fixed `Swap Teams` (`⇄`) to immediately refresh active `How to Win Brief` and `Scouting` tabs, added a race-condition guard + clickable `championLink(...)` drill-down inside the Coach Brief, added `Cache-Control: no-cache` on `/` and `/static/*`, and optimized `Dockerfile` layer ordering so frontend updates reuse the cached GRID bootstrap layer on Render.
+- **Live Stage UX Polish (Sprint 5):** Added a quick type-ahead **Manual Fearless Lockout Editor** (`+ Lock` / per-chip `×` removal) inside the Series Fearless Lockout Tray and accessible **`ⓘ`** Champion Profile inspector buttons on every AI recommendation card (refactored from nested buttons into clean sibling actions).
 
 ![FearlessLens War Room showing Season 2026 First Selection (Red First Pick) forked at Step 8](docs/images/war_room_first_selection.png)
 

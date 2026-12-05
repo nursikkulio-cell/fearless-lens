@@ -691,21 +691,24 @@ function renderDraftUI(ev) {
             }).join("")}</div>`
           : "";
         return `
-          <button class="rec-card ${isPinch ? "pinch-card" : ""}" data-champ="${r.champion}" data-role="${r.target_role || ""}">
-            ${renderAvatarHtml(r.champion)}
-            <div class="rec-body">
-              <div class="rec-top">
-                <span class="rec-name">${r.champion} <span class="role-tag">${r.target_role}</span></span>
-                ${metricHtml}
+          <div class="rec-card ${isPinch ? "pinch-card" : ""}">
+            <button type="button" class="rec-main-action" data-champ="${escapeHtml(r.champion)}" data-role="${escapeHtml(r.target_role || "")}" aria-label="${r.action === "ban" ? "Ban" : "Pick"} ${escapeHtml(r.champion)}">
+              ${renderAvatarHtml(r.champion)}
+              <div class="rec-body">
+                <div class="rec-top">
+                  <span class="rec-name">${escapeHtml(r.champion)} <span class="role-tag">${escapeHtml(r.target_role)}</span></span>
+                  ${metricHtml}
+                </div>
+                <div class="rec-reason">${escapeHtml(r.reason)}</div>
+                ${tagHtml}
               </div>
-              <div class="rec-reason">${r.reason}</div>
-              ${tagHtml}
-            </div>
-          </button>`;
+            </button>
+            <button type="button" class="rec-info-btn" data-profile-champion="${escapeHtml(r.champion)}" title="Inspect ${escapeHtml(r.champion)} matchups &amp; synergies" aria-label="Inspect ${escapeHtml(r.champion)} profile">ⓘ</button>
+          </div>`;
       })
       .join("");
 
-    recList.querySelectorAll(".rec-card").forEach((btn) => {
+    recList.querySelectorAll(".rec-main-action").forEach((btn) => {
       btn.addEventListener("click", () => applyDraftAction(btn.dataset.champ, btn.dataset.role));
     });
   }
@@ -745,11 +748,30 @@ function renderDraftUI(ev) {
         ([g, arr]) => `
         <div class="tray-game-group">
           <div class="tray-game-label">GAME ${g} LOCKED (${arr.length} champions)</div>
-          <div class="tray-chips">${arr.map((c) => `<span class="tray-chip">${c}</span>`).join("")}</div>
+          <div class="tray-chips">${arr.map((c) => `<span class="tray-chip"><span>${escapeHtml(c)}</span><button type="button" class="tray-unlock-btn" data-unlock-game="${escapeHtml(g)}" data-unlock-champ="${escapeHtml(c)}" aria-label="Unlock ${escapeHtml(c)} from Game ${escapeHtml(g)}">×</button></span>`).join("")}</div>
         </div>`
       )
       .join("");
   }
+}
+
+async function addManualFearlessLock() {
+  const input = document.getElementById("manualLockInput");
+  const championName = input.value.trim();
+  const champion = (state.bootstrap?.champions || []).find((item) => item.name.toLowerCase() === championName.toLowerCase());
+  if (!champion) {
+    input.setCustomValidity("Choose a champion from the list.");
+    input.reportValidity();
+    return;
+  }
+
+  input.setCustomValidity("");
+  if (state.gameNumber === 1) state.gameNumber = 2;
+  const priorGame = String(state.gameNumber - 1);
+  const locked = state.seriesLockedByGame[priorGame] || [];
+  if (!locked.includes(champion.name)) state.seriesLockedByGame[priorGame] = [...locked, champion.name];
+  input.value = "";
+  await evaluateAndRenderDraft();
 }
 
 function renderChampGrid() {
@@ -1533,6 +1555,9 @@ async function loadSelectedReplay() {
 async function init() {
   const data = await apiGet("/api/bootstrap");
   state.bootstrap = data;
+  document.getElementById("fearlessChampDatalist").innerHTML = data.champions
+    .map((champion) => `<option value="${escapeHtml(champion.name)}"></option>`)
+    .join("");
 
   const v = data.model_validation;
   document.getElementById("modelAccBadge").textContent =
@@ -1664,6 +1689,24 @@ async function init() {
   });
   document.getElementById("clearLockoutsBtn").addEventListener("click", async () => {
     state.seriesLockedByGame = {};
+    await evaluateAndRenderDraft();
+  });
+  document.getElementById("addManualLockBtn").addEventListener("click", addManualFearlessLock);
+  document.getElementById("manualLockInput").addEventListener("keydown", async (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      await addManualFearlessLock();
+    }
+  });
+  document.getElementById("manualLockInput").addEventListener("input", (event) => event.target.setCustomValidity(""));
+  document.getElementById("fearlessTray").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-unlock-game]");
+    if (!button) return;
+    const locked = state.seriesLockedByGame[button.dataset.unlockGame];
+    if (!locked) return;
+    const remaining = locked.filter((champion) => champion !== button.dataset.unlockChamp);
+    if (remaining.length) state.seriesLockedByGame[button.dataset.unlockGame] = remaining;
+    else delete state.seriesLockedByGame[button.dataset.unlockGame];
     await evaluateAndRenderDraft();
   });
   document.getElementById("bluePicksList").addEventListener("change", handleFlexRoleChange);

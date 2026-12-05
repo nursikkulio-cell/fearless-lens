@@ -194,6 +194,11 @@
               </div>
               <button id="clearLockoutsBtn" class="btn btn-ghost btn-sm">Clear Lockouts</button>
             </div>
+            <div class="manual-lock-row">
+              <input id="manualLockInput" list="fearlessChampDatalist" type="text" placeholder="Quick-lock champion for prior games (e.g. Azir, Vi)..." aria-label="Champion to lock for prior games" />
+              <datalist id="fearlessChampDatalist"></datalist>
+              <button id="addManualLockBtn" class="btn btn-secondary btn-sm" type="button">+ Lock</button>
+            </div>
             <div id="fearlessTray" class="fearless-tray"></div>
           </div>
         </div>
