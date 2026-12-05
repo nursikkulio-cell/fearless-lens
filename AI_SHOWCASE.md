@@ -90,6 +90,22 @@ Delegating this sprint to **Junie in PyCharm 2026.3** delivered all **6 files** 
 
 ---
 
+### Case Study #5: Modular Draft Organizer — Flex Role Swap & Draft Playbook (Catching a Real 2026 Pro LoL Rule Edge Case!)
+
+Pro draft prep requires iterating on multiple what-if branches and resolving flex-pick ambiguity (e.g., is `Aurora` or `Jayce` going `TOP` or `MID`?) without losing coach notes between scrim blocks.
+
+In our fifth PyCharm 2026.3 + **JetBrains Air / Junie** sprint, Junie shipped **406 lines across 4 files** (`frontend/app.js`, `frontend/index.html`, `frontend/styles.css`, `tests/test_engine.py`, **14/14 pytest passing**):
+- **Flex Role Swap on Pick Cards:** Replaced static role badges with compact `<select>` role pickers that sync resolved roles, atomically swap occupied roles, and trigger live backend re-evaluation (`player_id` / `player_name` rebind + instant ML win-rate update).
+- **Draft Playbook (Saved Scenarios & Coach Notes):** Added validated `localStorage` persistence (`fearlessLens.scenarios.v1`), **Load / Delete** scenario cards, and **Export / Import JSON** with strict schema normalization (`normalizeScenario`).
+
+![Junie finishing Sprint 3 inside PyCharm 2026.3 with 14/14 pytest passing and clean GRID data check](docs/images/junie_sprint3_playbook.jpg)
+
+**Human-in-the-Loop Domain Catch (2026 First Selection Rule):** When we tested the full end-to-end flow live in the browser (`Draft Audit` → `Fork from Step 15` on Game 4 of LCS Split 3 `LYON vs Cloud9 Kia` → Flex Role Swap `Ryze MID ↔ Alistar SUP` → `Save Scenario`), `Save Scenario` rejected the draft! Inspecting the live timeline revealed a genuine **2026 competitive LoL rule nuance**: under Season 2026's **First Selection** split rule, **Red Side** (Cloud9 Kia) held First Pick (`step 1: red ban`, `step 7: red pick`), whereas `normalizeScenario()` enforced the pre-2026 Blue-first side sequence (`item.side === expected.side`). Relaxing that 2-line check to accept any valid `"blue" | "red"` draft sequence while keeping strict action/champion/role validation immediately fixed saving and restoring forked 2026 pro drafts (`Reset Series` → `Load` restored Game 4, all 30 Fearless lockouts, and swapped flex roles cleanly with 0 console errors).
+
+![FearlessLens Draft Playbook restoring a forked Game 4 scenario with 30 Fearless lockouts and coach notes](docs/images/draft_playbook_sprint3.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -101,5 +117,5 @@ Delegating this sprint to **Junie in PyCharm 2026.3** delivered all **6 files** 
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 13 automated backend/API/ML/anti-leakage regression tests verified inside PyCharm & Junie.
+- `tests/test_engine.py` — 14 automated backend/API/ML/anti-leakage/flex-swap regression tests verified inside PyCharm & Junie.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

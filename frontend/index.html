@@ -190,6 +190,27 @@
             <div id="fearlessTray" class="fearless-tray"></div>
           </div>
         </div>
+
+        <div class="card playbook-card">
+          <div class="panel-head">
+            <div>
+              <h3>Draft Playbook — Saved Scenarios &amp; Coach Notes</h3>
+              <span class="muted">Save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally or share as JSON</span>
+            </div>
+            <div class="playbook-toolbar">
+              <button id="exportScenariosBtn" class="btn btn-secondary btn-sm" type="button">Export JSON</button>
+              <button id="importScenariosBtn" class="btn btn-ghost btn-sm" type="button">Import JSON</button>
+              <input id="importScenariosInput" type="file" accept="application/json,.json" hidden />
+            </div>
+          </div>
+          <div class="scenario-composer">
+            <input id="scenarioNameInput" type="text" maxlength="160" placeholder="Scenario name (e.g. G4 vs LYON — Pinch Jungle)" />
+            <textarea id="scenarioNotesInput" rows="2" maxlength="4000" placeholder="Coach notes (win condition, flex plan, Phase 2 bans)..."></textarea>
+            <button id="saveScenarioBtn" class="btn btn-primary" type="button">Save Scenario</button>
+          </div>
+          <div id="playbookStatus" class="muted" aria-live="polite"></div>
+          <div id="savedScenariosList" class="scenarios-list"></div>
+        </div>
       </section>
 
       <!-- ==================== TAB 2: POST-SERIES DRAFT AUDIT & REPLAY ==================== -->

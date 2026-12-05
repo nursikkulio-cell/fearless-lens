@@ -11,6 +11,8 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
    - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Macro Dominance, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
    - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, **Team Comp Balance** bonuses/penalties (`AP/AD split`, `Frontline`, `Engage`, `Waveclear`, `Scaling`), and synergy/counter tags.
    - **Live Team Comp Balance Widgets:** per-side AP/AD bar, archetype badge, and instant coach comp warnings (*Heavy AD*, *No Frontline*, *Low Hard Engage*).
+   - **Flex Role Swap on Pick Cards:** reassign or swap roles (`TOP/JGL/MID/BOT/SUP`) on any drafted champion to resolve flex-pick ambiguity—immediately rebinding roster players and recalculating ML Win Probability, Player Comfort, and Pool-Pinch Radar.
+   - **Draft Playbook (Saved Scenarios & Coach Notes):** save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally (`localStorage`) with one-click **Load / Delete** and **Export / Import JSON** sharing.
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
    - **Pro BO5 Series Replay Loader:** jump straight into real 2026 BO5 decider games (e.g., LCS Split 3) with prior-game picks pre-locked.
 

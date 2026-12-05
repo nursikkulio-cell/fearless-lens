@@ -71,6 +71,8 @@ const state = {
 
 let scoutRequest = 0;
 let auditRequest = 0;
+let draftEvalRequest = 0;
+const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
 const riftMapImg = new Image();
@@ -182,9 +184,245 @@ function teamById(tid) {
   return (state.bootstrap?.teams || []).find((t) => t.team_id === tid);
 }
 
+function cloneDraftData(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function setPlaybookStatus(message, isError = false) {
+  const status = document.getElementById("playbookStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.className = `muted${isError ? " playbook-error" : ""}`;
+}
+
+function normalizeScenario(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const teams = new Set((state.bootstrap?.teams || []).map((team) => String(team.team_id)));
+  const champions = new Set((state.bootstrap?.champions || []).map((champion) => champion.name));
+  const roles = state.bootstrap?.roles || [];
+  if (typeof value.id !== "string" || !value.id.trim() || value.id.length > 120) return null;
+  if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 160) return null;
+  if (typeof value.notes !== "string" || value.notes.length > 4000) return null;
+  if (!teams.has(String(value.blueTeamId)) || !teams.has(String(value.redTeamId))) return null;
+  if (!Number.isInteger(value.gameNumber) || value.gameNumber < 1 || value.gameNumber > 5) return null;
+  const savedAt = new Date(value.savedAt);
+  if (!Number.isFinite(savedAt.getTime())) return null;
+  if (!value.seriesLockedByGame || typeof value.seriesLockedByGame !== "object" || Array.isArray(value.seriesLockedByGame)) return null;
+  const seriesLockedByGame = {};
+  for (const [game, locked] of Object.entries(value.seriesLockedByGame)) {
+    if (!/^[1-5]$/.test(game) || !Array.isArray(locked) || !locked.every((champion) => typeof champion === "string" && champions.has(champion))) return null;
+    seriesLockedByGame[game] = [...new Set(locked)];
+  }
+  if (!Array.isArray(value.history) || value.history.length > 20) return null;
+  const history = [];
+  for (let index = 0; index < value.history.length; index++) {
+    const item = value.history[index];
+    const expected = state.bootstrap?.draft_sequence?.[index];
+    if (!item || typeof item !== "object" || !expected || !["blue", "red"].includes(item.side) || item.action !== expected.action) return null;
+    if (typeof item.champion !== "string" || !champions.has(item.champion)) return null;
+    const role = item.role == null ? "" : item.role;
+    if (typeof role !== "string" || (role && !roles.includes(role))) return null;
+    if (item.step != null && item.step !== expected.step) return null;
+    history.push({ step: expected.step, side: item.side, action: expected.action, champion: item.champion, role });
+  }
+  return {
+    id: value.id.trim(),
+    name: value.name.trim(),
+    notes: value.notes,
+    savedAt: savedAt.toISOString(),
+    blueTeamId: String(value.blueTeamId),
+    redTeamId: String(value.redTeamId),
+    gameNumber: value.gameNumber,
+    seriesLockedByGame,
+    history,
+  };
+}
+
+function readSavedScenarios() {
+  try {
+    const raw = localStorage.getItem(PLAYBOOK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      setPlaybookStatus("Saved playbook data is malformed; save a new scenario to replace it.", true);
+      return [];
+    }
+    const scenarios = [];
+    const ids = new Set();
+    let skipped = 0;
+    for (const candidate of parsed) {
+      const scenario = normalizeScenario(candidate);
+      if (!scenario || ids.has(scenario.id)) {
+        skipped++;
+        continue;
+      }
+      ids.add(scenario.id);
+      scenarios.push(scenario);
+    }
+    if (skipped) setPlaybookStatus(`${skipped} invalid or duplicate saved scenario(s) were ignored.`, true);
+    return scenarios;
+  } catch (error) {
+    setPlaybookStatus("Saved playbook data is unavailable or malformed; the current draft is unchanged.", true);
+    return [];
+  }
+}
+
+function writeSavedScenarios(scenarios) {
+  try {
+    localStorage.setItem(PLAYBOOK_STORAGE_KEY, JSON.stringify(scenarios));
+    return true;
+  } catch (error) {
+    setPlaybookStatus("Unable to save scenarios in this browser's local storage.", true);
+    return false;
+  }
+}
+
+function renderSavedScenarios() {
+  const list = document.getElementById("savedScenariosList");
+  if (!list) return;
+  const scenarios = readSavedScenarios();
+  if (!scenarios.length) {
+    list.innerHTML = `<div class="scenario-empty">No saved scenarios yet. Save the current draft branch to add it to your playbook.</div>`;
+    return;
+  }
+  list.innerHTML = scenarios.map((scenario) => {
+    const blueName = teamById(scenario.blueTeamId)?.name || "Blue";
+    const redName = teamById(scenario.redTeamId)?.name || "Red";
+    const lockedCount = Object.values(scenario.seriesLockedByGame).reduce((total, picks) => total + picks.length, 0);
+    const savedDate = new Date(scenario.savedAt).toLocaleString();
+    const notesPreview = scenario.notes.length > 180 ? `${scenario.notes.slice(0, 180)}…` : scenario.notes;
+    const badge = `${blueName} vs ${redName} · G${scenario.gameNumber} · ${scenario.history.length}/20 steps · ${lockedCount} locked`;
+    return `
+      <article class="scenario-card">
+        <div class="scenario-card-head">
+          <strong class="scenario-card-name">${escapeHtml(scenario.name)}</strong>
+          <span class="scenario-card-badge">${escapeHtml(badge)}</span>
+        </div>
+        <div class="scenario-card-meta"><span>${escapeHtml(savedDate)}</span></div>
+        <p class="scenario-card-notes">${escapeHtml(notesPreview || "No coach notes added.")}</p>
+        <div class="scenario-card-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-scenario-action="load" data-scenario-id="${escapeHtml(scenario.id)}">Load</button>
+          <button type="button" class="btn btn-danger-ghost btn-sm" data-scenario-action="delete" data-scenario-id="${escapeHtml(scenario.id)}">Delete</button>
+        </div>
+      </article>`;
+  }).join("");
+}
+
+function createScenarioId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `scenario-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function saveCurrentScenario() {
+  const blueName = teamById(state.blueTeamId)?.name || "Blue";
+  const redName = teamById(state.redTeamId)?.name || "Red";
+  const nameInput = document.getElementById("scenarioNameInput");
+  const notesInput = document.getElementById("scenarioNotesInput");
+  const name = nameInput.value.trim() || `${blueName} vs ${redName} · G${state.gameNumber} (${state.history.length}/20)`;
+  const scenario = normalizeScenario({
+    id: createScenarioId(),
+    name,
+    notes: notesInput.value,
+    savedAt: new Date().toISOString(),
+    blueTeamId: state.blueTeamId,
+    redTeamId: state.redTeamId,
+    gameNumber: state.gameNumber,
+    seriesLockedByGame: cloneDraftData(state.seriesLockedByGame),
+    history: cloneDraftData(state.history),
+  });
+  if (!scenario) {
+    setPlaybookStatus("This draft state could not be saved as a valid scenario.", true);
+    return;
+  }
+  const scenarios = readSavedScenarios();
+  scenarios.unshift(scenario);
+  if (writeSavedScenarios(scenarios)) {
+    renderSavedScenarios();
+    setPlaybookStatus(`Saved “${scenario.name}” to this browser.`, false);
+  }
+}
+
+async function loadSavedScenario(id) {
+  const scenario = readSavedScenarios().find((item) => item.id === id);
+  if (!scenario) {
+    setPlaybookStatus("That saved scenario is unavailable or invalid.", true);
+    renderSavedScenarios();
+    return;
+  }
+  state.blueTeamId = scenario.blueTeamId;
+  state.redTeamId = scenario.redTeamId;
+  state.gameNumber = scenario.gameNumber;
+  state.seriesLockedByGame = cloneDraftData(scenario.seriesLockedByGame);
+  state.history = cloneDraftData(scenario.history);
+  document.getElementById("blueTeamSelect").value = state.blueTeamId;
+  document.getElementById("redTeamSelect").value = state.redTeamId;
+  document.getElementById("scenarioNameInput").value = scenario.name;
+  document.getElementById("scenarioNotesInput").value = scenario.notes;
+  setPlaybookStatus(`Loaded “${scenario.name}”.`);
+  await evaluateAndRenderDraft();
+}
+
+function deleteSavedScenario(id) {
+  const scenarios = readSavedScenarios().filter((scenario) => scenario.id !== id);
+  if (!writeSavedScenarios(scenarios)) return;
+  renderSavedScenarios();
+  setPlaybookStatus("Scenario deleted from this browser.");
+}
+
+function exportSavedScenarios() {
+  try {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      scenarios: readSavedScenarios(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "fearless-lens-playbook.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    setPlaybookStatus(`Exported ${payload.scenarios.length} scenario(s) as JSON.`);
+  } catch (error) {
+    setPlaybookStatus("Unable to export the playbook JSON.", true);
+  }
+}
+
+async function importScenariosFile(file) {
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const candidates = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.scenarios) ? parsed.scenarios : null;
+    if (!candidates) throw new Error("Expected a JSON array or an object containing a scenarios array.");
+    const scenarios = readSavedScenarios();
+    const ids = new Set(scenarios.map((scenario) => scenario.id));
+    let imported = 0;
+    let skipped = 0;
+    for (const candidate of candidates) {
+      const scenario = normalizeScenario(candidate);
+      if (!scenario || ids.has(scenario.id)) {
+        skipped++;
+        continue;
+      }
+      ids.add(scenario.id);
+      scenarios.push(scenario);
+      imported++;
+    }
+    if (imported && !writeSavedScenarios(scenarios)) return;
+    renderSavedScenarios();
+    setPlaybookStatus(`Imported ${imported} scenario(s); skipped ${skipped} invalid or duplicate item(s).`);
+  } catch (error) {
+    setPlaybookStatus(`Unable to import JSON: ${error.message || "invalid file"}`, true);
+  }
+}
+
 /* ==================== DRAFT WAR ROOM ==================== */
 
 async function evaluateAndRenderDraft() {
+  const request = ++draftEvalRequest;
   const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections();
   const locked = getAllFearlessLocked();
 
@@ -199,8 +437,43 @@ async function evaluateAndRenderDraft() {
     red_picks: redPicks,
     step_index: state.history.length,
   });
+  if (request !== draftEvalRequest) return;
   state.lastEval = res;
   renderDraftUI(res);
+}
+
+function synchronizeResolvedPickRoles(side) {
+  const resolvedPicks = side === "blue" ? state.lastEval?.blue_picks || [] : state.lastEval?.red_picks || [];
+  const historyPicks = state.history.filter((item) => item.side === side && item.action === "pick");
+  const roles = state.bootstrap?.roles || [];
+  historyPicks.forEach((item, index) => {
+    let role = resolvedPicks[index]?.role;
+    if (!roles.includes(role)) role = item.role;
+    if (!roles.includes(role)) {
+      const champion = state.bootstrap?.champions?.find((entry) => entry.name === item.champion);
+      role = champion?.roles?.find((candidate) => roles.includes(candidate));
+    }
+    item.role = roles.includes(role) ? role : roles[index % Math.max(roles.length, 1)] || "MID";
+  });
+  return historyPicks;
+}
+
+async function handleFlexRoleChange(event) {
+  const select = event.target.closest(".role-swap-select");
+  if (!select) return;
+  const side = select.dataset.side;
+  const pickIndex = Number(select.dataset.pickIndex);
+  if (!["blue", "red"].includes(side) || !Number.isInteger(pickIndex)) return;
+  const picks = synchronizeResolvedPickRoles(side);
+  const pick = picks[pickIndex];
+  const newRole = select.value;
+  if (!pick || !(state.bootstrap?.roles || []).includes(newRole)) return;
+  const oldRole = pick.role;
+  if (newRole === oldRole) return;
+  const otherPick = picks.find((item, index) => index !== pickIndex && item.role === newRole);
+  if (otherPick) otherPick.role = oldRole;
+  pick.role = newRole;
+  await evaluateAndRenderDraft();
 }
 
 function renderDraftUI(ev) {
@@ -279,20 +552,22 @@ function renderDraftUI(ev) {
   function renderPicks(containerId, picks, side) {
     const el = document.getElementById(containerId);
     const roster = (side === "blue" ? blueTeam : redTeam)?.roster || {};
+    const roles = state.bootstrap.roles || [];
     let html = "";
     for (let i = 0; i < 5; i++) {
       const p = picks[i];
       const isActive = activeTurn && activeTurn.side === side && activeTurn.action === "pick" && i === picks.length;
       if (p) {
+        const roleOptions = roles.map((role) => `<option value="${escapeHtml(role)}" ${role === p.role ? "selected" : ""}>${escapeHtml(role)}</option>`).join("");
         html += `
           <div class="pick-slot">
             ${renderAvatarHtml(p.champion)}
             <div class="pick-info">
               <div class="pick-role-row">
-                <span class="pick-champ-name">${p.champion}</span>
-                <span class="role-tag">${p.role}</span>
+                <span class="pick-champ-name">${escapeHtml(p.champion)}</span>
+                <select class="role-swap-select" data-side="${side}" data-pick-index="${i}" aria-label="Assign role for ${escapeHtml(p.champion)}">${roleOptions}</select>
               </div>
-              <div class="pick-player-name">${p.player_name}</div>
+              <div class="pick-player-name">${escapeHtml(p.player_name)}</div>
             </div>
           </div>`;
       } else {
@@ -1322,6 +1597,24 @@ async function init() {
     state.seriesLockedByGame = {};
     await evaluateAndRenderDraft();
   });
+  document.getElementById("bluePicksList").addEventListener("change", handleFlexRoleChange);
+  document.getElementById("redPicksList").addEventListener("change", handleFlexRoleChange);
+
+  // Draft Playbook
+  document.getElementById("saveScenarioBtn").addEventListener("click", saveCurrentScenario);
+  document.getElementById("exportScenariosBtn").addEventListener("click", exportSavedScenarios);
+  const importInput = document.getElementById("importScenariosInput");
+  document.getElementById("importScenariosBtn").addEventListener("click", () => importInput.click());
+  importInput.addEventListener("change", async (event) => {
+    await importScenariosFile(event.target.files?.[0]);
+    event.target.value = "";
+  });
+  document.getElementById("savedScenariosList").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-scenario-action]");
+    if (!button) return;
+    if (button.dataset.scenarioAction === "load") await loadSavedScenario(button.dataset.scenarioId);
+    if (button.dataset.scenarioAction === "delete") deleteSavedScenario(button.dataset.scenarioId);
+  });
 
   // Champion search & role filters
   document.getElementById("champSearchInput").addEventListener("input", (e) => {
@@ -1376,6 +1669,7 @@ async function init() {
   document.getElementById("printBriefBtn").addEventListener("click", () => window.print());
 
   renderMethodology();
+  renderSavedScenarios();
   await evaluateAndRenderDraft();
 }
 

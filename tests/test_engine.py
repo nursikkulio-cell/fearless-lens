@@ -41,6 +41,55 @@ def test_role_detection_integrity(engine):
     assert c9["jungle_macro"]["red"]["n"] >= 10
 
 
+def test_flex_role_swap_rebinds_roster_and_recomputes_eval(client, engine):
+    flex_picks = [
+        item["champion"]
+        for item in engine.get_team_dossier("47351")["draft_tendencies"]["flex_picks"]
+        if {"MID", "TOP"}.issubset(item["roles"])
+    ]
+    assert len(flex_picks) >= 2
+    opponent_id = engine.list_teams()[1]["team_id"]
+
+    def evaluate(first_role, second_role):
+        response = client.post("/api/draft/evaluate", json={
+            "blue_team_id": "47351",
+            "red_team_id": opponent_id,
+            "game_number": 1,
+            "fearless_locked": [],
+            "blue_bans": [],
+            "red_bans": [],
+            "blue_picks": [
+                {"champion": flex_picks[0], "role": first_role},
+                {"champion": flex_picks[1], "role": second_role},
+            ],
+            "red_picks": [],
+            "step_index": 4,
+        })
+        assert response.status_code == 200
+        return response.json()
+
+    original = evaluate("MID", "TOP")
+    swapped = evaluate("TOP", "MID")
+    original_by_champion = {pick["champion"]: pick for pick in original["blue_picks"]}
+    swapped_by_champion = {pick["champion"]: pick for pick in swapped["blue_picks"]}
+    roster = engine.team_rosters["47351"]
+
+    assert original_by_champion[flex_picks[0]]["player_id"] == roster["MID"]["player_id"]
+    assert original_by_champion[flex_picks[1]]["player_id"] == roster["TOP"]["player_id"]
+    assert swapped_by_champion[flex_picks[0]]["player_id"] == roster["TOP"]["player_id"]
+    assert swapped_by_champion[flex_picks[1]]["player_id"] == roster["MID"]["player_id"]
+    assert swapped_by_champion[flex_picks[0]]["player_name"] == roster["TOP"]["player_name"]
+    assert swapped_by_champion[flex_picks[1]]["player_name"] == roster["MID"]["player_name"]
+    assert swapped_by_champion[flex_picks[0]]["player_id"] != swapped_by_champion[flex_picks[1]]["player_id"]
+    for evaluation in (original, swapped):
+        prediction = evaluation["prediction"]
+        assert 0 <= prediction["blue_win_pct"] <= 100
+        assert 0 <= prediction["red_win_pct"] <= 100
+        assert prediction["blue_win_pct"] + prediction["red_win_pct"] == pytest.approx(100.0)
+        assert set(evaluation["comp_balance"]) == {"blue", "red"}
+        assert "player_comfort" in prediction["breakdown_pp"]
+
+
 def test_team_dossier_patch_filter_and_recent_audits(client, engine):
     response = client.get("/api/team/47351/dossier?season=2026&patch=16.17")
     assert response.status_code == 200
