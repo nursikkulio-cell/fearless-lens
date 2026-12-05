@@ -13,6 +13,7 @@ import pathlib
 from typing import Any
 
 import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.preprocessing import StandardScaler
@@ -30,6 +31,9 @@ FEATURE_NAMES = [
     "synergy_diff",
     "counter_diff",
     "fearless_depth_diff",
+    "macro_gd_diff",
+    "macro_kd_diff",
+    "macro_ft_diff",
 ]
 
 FEATURE_GROUPS = {
@@ -38,6 +42,7 @@ FEATURE_GROUPS = {
     "draft_meta": ["champ_meta_diff"],
     "matchup_synergy": ["synergy_diff", "counter_diff"],
     "fearless_depth": ["fearless_depth_diff"],
+    "macro_dominance": ["macro_gd_diff", "macro_kd_diff", "macro_ft_diff"],
 }
 
 
@@ -46,12 +51,15 @@ def _bayes_rate(wins: float, n: float, prior: float = 0.5, weight: float = 6.0) 
 
 
 class ChronologicalTracker:
-    """Tracks online Elo, form, champion meta, player comfort, synergy & counters."""
+    """Tracks online Elo, form, macro dominance, champion meta, comfort and matchups."""
 
     def __init__(self) -> None:
         self.team_elo: dict[str, float] = collections.defaultdict(lambda: 1500.0)
         self.player_elo: dict[str, float] = collections.defaultdict(lambda: 1500.0)
         self.team_recent: dict[str, list[int]] = collections.defaultdict(list)
+        self.team_gd: dict[str, list[float]] = collections.defaultdict(list)
+        self.team_kd: dict[str, list[float]] = collections.defaultdict(list)
+        self.team_ft: dict[str, list[int]] = collections.defaultdict(list)
         # (player_id, champion) -> [games, wins]
         self.player_champ: dict[tuple[str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
         # player_id -> Counter(champion -> games)
@@ -75,6 +83,12 @@ class ChronologicalTracker:
 
         rec = self.team_recent[team_id][-10:]
         form = _bayes_rate(sum(rec), len(rec), prior=0.5, weight=4.0)
+        gd_samples = self.team_gd[team_id][-15:]
+        kd_samples = self.team_kd[team_id][-15:]
+        ft_samples = self.team_ft[team_id][-15:]
+        gd = float(np.mean(gd_samples)) if gd_samples else 0.0
+        kd = float(np.mean(kd_samples)) if kd_samples else 0.0
+        ft = _bayes_rate(sum(ft_samples), len(ft_samples), prior=0.5, weight=5.0)
 
         comforts = []
         exps = []
@@ -125,6 +139,9 @@ class ChronologicalTracker:
             "team_elo": t_elo,
             "player_elo": p_elo,
             "form": form,
+            "gd": gd,
+            "kd": kd,
+            "ft": ft,
             "comfort": float(np.mean(comforts)) if comforts else 0.5,
             "exp": float(np.mean(exps)) if exps else 0.0,
             "meta": float(np.mean(metas)) if metas else 0.5,
@@ -154,6 +171,9 @@ class ChronologicalTracker:
             bm["synergy"] - rm["synergy"],
             bm["counter"] - rm["counter"],
             bm["fearless"] - rm["fearless"],
+            bm["gd"] - rm["gd"],
+            bm["kd"] - rm["kd"],
+            bm["ft"] - rm["ft"],
         ]
 
     def update(self, game: dict[str, Any]) -> None:
@@ -171,6 +191,19 @@ class ChronologicalTracker:
 
         self.team_recent[blue_id].append(int(blue_won))
         self.team_recent[red_id].append(int(1 - blue_won))
+
+        duration_min = max(15.0, float(game.get("duration_s", 0) or 0) / 60.0)
+        gd = (float(game.get("blue_gold", 0) or 0) - float(game.get("red_gold", 0) or 0)) / (1000.0 * duration_min)
+        kd = (float(game.get("blue_kills", 0) or 0) - float(game.get("red_kills", 0) or 0)) / duration_min
+        blue_ft = int(bool((game.get("blue_obj") or {}).get("first_tower", False)))
+        red_ft = int(bool((game.get("red_obj") or {}).get("first_tower", False)))
+        for team_id, team_gd, team_kd, team_ft in (
+            (blue_id, gd, kd, blue_ft),
+            (red_id, -gd, -kd, red_ft),
+        ):
+            self.team_gd[team_id] = (self.team_gd[team_id] + [team_gd])[-15:]
+            self.team_kd[team_id] = (self.team_kd[team_id] + [team_kd])[-15:]
+            self.team_ft[team_id] = (self.team_ft[team_id] + [team_ft])[-15:]
 
         blue_pl = [p for p in game["players"] if p["side"] == "blue"]
         red_pl = [p for p in game["players"] if p["side"] == "red"]
@@ -251,15 +284,45 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
     X_tr_s = scaler_eval.fit_transform(X_train)
     X_te_s = scaler_eval.transform(X_test)
 
-    clf_eval = LogisticRegression(C=0.25, max_iter=1000)
+    clf_eval = LogisticRegression(C=0.10, max_iter=1000)
     clf_eval.fit(X_tr_s, y_train)
     probs = clf_eval.predict_proba(X_te_s)[:, 1]
-    preds = (probs >= 0.5).astype(int)
 
-    # Compare against Elo-only baseline on the exact same out-of-sample test set
+    # Compare all ablations against the exact same chronological out-of-sample set.
+    draft_clf = LogisticRegression(C=0.10, max_iter=1000)
+    draft_clf.fit(X_tr_s[:, :9], y_train)
+    draft_probs = draft_clf.predict_proba(X_te_s[:, :9])[:, 1]
+
+    hist_clf = HistGradientBoostingClassifier(
+        max_depth=3,
+        learning_rate=0.03,
+        max_iter=120,
+        min_samples_leaf=30,
+        l2_regularization=5.0,
+        random_state=42,
+    )
+    hist_clf.fit(X_train, y_train)
+    hist_probs = hist_clf.predict_proba(X_test)[:, 1]
+
     elo_clf = LogisticRegression(C=0.5, max_iter=500)
     elo_clf.fit(X_tr_s[:, :2], y_train)
     elo_probs = elo_clf.predict_proba(X_te_s[:, :2])[:, 1]
+
+    def score_model(name: str, model_probs: np.ndarray) -> dict[str, Any]:
+        return {
+            "name": name,
+            "accuracy": round(float(np.mean((model_probs >= 0.5) == y_test)), 4),
+            "brier": round(float(brier_score_loss(y_test, model_probs)), 4),
+            "logloss": round(float(log_loss(y_test, model_probs)), 4),
+            "auc": round(float(roc_auc_score(y_test, model_probs)), 4),
+        }
+
+    ablation = [
+        score_model("FearlessLens Full Macro + Draft (12 feats)", probs),
+        score_model("Draft + Comfort Only (9 feats)", draft_probs),
+        score_model("HistGradientBoosting (depth=3)", hist_probs),
+        score_model("Team + Player Elo Baseline", elo_probs),
+    ]
 
     # Blue-side constant prior baseline
     blue_prior = float(np.mean(y_train))
@@ -271,21 +334,22 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
         "train_games": int(len(y_train)),
         "test_games": int(len(y_test)),
         "test_period": f"{dates[split][:10]} to {dates[-1][:10]}",
-        "model_accuracy": round(float(np.mean(preds == y_test)), 4),
-        "model_brier": round(float(brier_score_loss(y_test, probs)), 4),
-        "model_logloss": round(float(log_loss(y_test, probs)), 4),
-        "model_auc": round(float(roc_auc_score(y_test, probs)), 4),
-        "elo_only_accuracy": round(float(np.mean((elo_probs >= 0.5) == y_test)), 4),
-        "elo_only_brier": round(float(brier_score_loss(y_test, elo_probs)), 4),
-        "elo_only_logloss": round(float(log_loss(y_test, elo_probs)), 4),
+        "model_accuracy": ablation[0]["accuracy"],
+        "model_brier": ablation[0]["brier"],
+        "model_logloss": ablation[0]["logloss"],
+        "model_auc": ablation[0]["auc"],
+        "elo_only_accuracy": ablation[3]["accuracy"],
+        "elo_only_brier": ablation[3]["brier"],
+        "elo_only_logloss": ablation[3]["logloss"],
         "blue_prior_rate": round(blue_prior, 4),
         "blue_prior_brier": round(float(brier_score_loss(y_test, prior_probs)), 4),
+        "ablation": ablation,
     }
 
     # Final production model fit on all post-warmup games
     scaler_prod = StandardScaler()
     X_prod_s = scaler_prod.fit_transform(X[warmup:])
-    clf_prod = LogisticRegression(C=0.25, max_iter=1000)
+    clf_prod = LogisticRegression(C=0.10, max_iter=1000)
     clf_prod.fit(X_prod_s, y[warmup:])
 
     # Export compact model weights & online lookup state for real-time inference
@@ -318,6 +382,14 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
         "team_form": {
             k: round(_bayes_rate(sum(v[-10:]), len(v[-10:]), 0.5, 4.0), 4)
             for k, v in tracker.team_recent.items()
+        },
+        "team_macro": {
+            team_id: {
+                "gd": round(float(np.mean(tracker.team_gd[team_id][-15:])), 6),
+                "kd": round(float(np.mean(tracker.team_kd[team_id][-15:])), 6),
+                "ft": round(_bayes_rate(sum(tracker.team_ft[team_id][-15:]), len(tracker.team_ft[team_id][-15:]), 0.5, 5.0), 6),
+            }
+            for team_id in tracker.team_gd
         },
         "champ_stats": {k: [n, w] for k, (n, w) in tracker.champ_stats.items()},
         "player_champ": player_champ_compact,
@@ -355,6 +427,10 @@ class DraftPredictor:
         n_open = max(0, 5 - len(picked_elos))
         p_elo = float(np.mean(picked_elos + [t_elo] * n_open))
         form = float(self.b["team_form"].get(team_id, 0.5))
+        macro = self.b.get("team_macro", {}).get(team_id, {})
+        gd = float(macro.get("gd", 0.0))
+        kd = float(macro.get("kd", 0.0))
+        ft = float(macro.get("ft", 0.5))
 
         comforts, exps, metas, fl = [], [], [], []
         own_champs = [p["champion"] for p in picks if p.get("champion")]
@@ -400,6 +476,9 @@ class DraftPredictor:
             "team_elo": t_elo,
             "player_elo": p_elo,
             "form": form,
+            "gd": gd,
+            "kd": kd,
+            "ft": ft,
             "comfort": float(np.mean(comforts)) if comforts else 0.5,
             "exp": float(np.mean(exps)) if exps else 0.0,
             "meta": float(np.mean(metas)) if metas else 0.5,
@@ -431,6 +510,9 @@ class DraftPredictor:
                 bm["synergy"] - rm["synergy"],
                 bm["counter"] - rm["counter"],
                 bm["fearless"] - rm["fearless"],
+                bm["gd"] - rm["gd"],
+                bm["kd"] - rm["kd"],
+                bm["ft"] - rm["ft"],
             ],
             dtype=float,
         )

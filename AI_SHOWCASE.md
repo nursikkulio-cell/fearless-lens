@@ -8,7 +8,7 @@ As a solo builder whose day job is retail analytics (Python, SQL, Power BI) rath
 
 Shipping that end-to-end as one person required spanning four disciplines simultaneously:
 1. High-throughput `zstandard` streaming ETL (`745` compressed `.jsonl.zst` series -> 62 seconds multi-core parse, zero uncompressed raw files on disk).
-2. Leak-free chronological walk-forward ML validation (`64.9%` out-of-sample 2026 accuracy vs `61.5%` Elo-only baseline across `387` matches).
+2. Leak-free chronological walk-forward ML validation (`65.9%` out-of-sample 2026 accuracy, `0.2199` Brier, `0.6868` ROC-AUC vs `61.5%` Elo-only baseline across `387` matches).
 3. Interactive FastAPI + Canvas web frontend (20-step Fearless Draft board, Summoner's Rift coordinate pathing over `map11.png`, 20-step Post-Series Draft Audit with counterfactual `Fork from Step N`).
 4. Full-stack feature expansion and regression testing inside **PyCharm 2026.3 + JetBrains Air + Junie**.
 
@@ -63,6 +63,21 @@ After generating a curated 173-champion tactical trait catalog (`backend/champio
 
 ---
 
+### Case Study #3: Leak-Free Rolling Macro ML Upgrade & 4-Model Chronological Ablation
+
+After deploying our live Render demo, I ran a disciplined walk-forward ML hypothesis sprint in **PyCharm 2026.3 + JetBrains Air / Junie** to test whether adding pre-match team macro dominance features could beat our 9-feature draft baseline on the strict 387-game 2026 out-of-sample split without introducing any data leakage:
+- **Feature Engineering (`backend/ml_model.py`):** Added 3 rolling 15-game prior-match macro features inside `ChronologicalTracker` (`macro_gd_diff`: gold diff/min in `k/min`, `macro_kd_diff`: kill diff/min, `macro_ft_diff`: Empirical Bayes First Tower rate) updated strictly *after* extracting game `t` features, plus `C=0.10` regularization and a new `macro_dominance` attribution group (`Macro Dominance` pill in the War Room).
+- **Honest 4-Model Ablation Benchmark:** Evaluated four models on the exact same 387-game chronological test split (`2026-02-01` to `2026-10-13`):
+  - **FearlessLens Full Macro + Draft (12 feats):** **65.9% Acc**, **0.2199 Brier**, **0.6342 Log Loss**, **0.6868 ROC-AUC** (+4.4 pp over Elo-only).
+  - **Draft + Comfort Only (9 feats):** 64.6% Acc, 0.2228 Brier, 0.6410 Log Loss, 0.6772 ROC-AUC.
+  - **HistGradientBoosting (depth=3):** 61.8% Acc, 0.2251 Brier, 0.6432 Log Loss, 0.6739 ROC-AUC (honestly showing why regularized linear models beat boosted trees on `n=1,160` training games).
+  - **Team + Player Elo Baseline:** 61.5% Acc, 0.2272 Brier, 0.6499 Log Loss, 0.6681 ROC-AUC.
+- **Anti-Leakage Unit Test (`tests/test_engine.py`):** Junie added `test_chronological_macro_features_use_prior_15_games_only` verifying strict prior-15-game sliding windows and zero future-game contamination (**11/11 pytest passing**).
+
+![Walk-forward 4-model chronological ablation table in FearlessLens ML & Data tab](docs/images/ml_ablation_v2.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -74,5 +89,5 @@ After generating a curated 173-champion tactical trait catalog (`backend/champio
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 7 automated backend/API/ML regression tests verified inside PyCharm & Junie.
+- `tests/test_engine.py` — 11 automated backend/API/ML/anti-leakage regression tests verified inside PyCharm & Junie.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

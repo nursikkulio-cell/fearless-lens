@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import app
 from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, load_engine
-from backend.ml_model import DraftPredictor, FEATURE_NAMES
+from backend.ml_model import ChronologicalTracker, DraftPredictor, FEATURE_NAMES, _bayes_rate
 
 
 @pytest.fixture(scope="module")
@@ -58,6 +58,7 @@ def test_fearless_lockout_respected_in_recommendations(engine):
     )
     assert res["current_turn"]["action"] == "pick"
     assert res["current_turn"]["side"] == "blue"
+    assert "macro_dominance" in res["prediction"]["breakdown_pp"]
     rec_champs = {r["champion"] for r in res["recommendations"]}
     assert rec_champs.isdisjoint(set(locked) | {"Azir", "Maokai"})
     assert 0.0 < res["prediction"]["blue_win_prob"] < 1.0
@@ -68,6 +69,41 @@ def test_ml_validation_metrics_present(engine):
     assert val["test_games"] >= 300
     assert 0.50 <= val["model_accuracy"] <= 0.85
     assert 0.15 <= val["model_brier"] <= 0.30
+    assert len(val["ablation"]) >= 4
+    assert val["model_brier"] < val["elo_only_brier"]
+
+
+def test_chronological_macro_features_use_prior_15_games_only():
+    tracker = ChronologicalTracker()
+    assert tracker.extract_features("blue", "red", [], [])[-3:] == [0.0, 0.0, 0.0]
+
+    def game(index, first_tower=True, duration_s=900):
+        return {
+            "blue_team_id": "blue",
+            "red_team_id": "red",
+            "winner_side": "blue",
+            "duration_s": duration_s,
+            "blue_gold": index * 1000,
+            "red_gold": 0,
+            "blue_kills": index,
+            "red_kills": 0,
+            "blue_obj": {"first_tower": first_tower},
+            "red_obj": {"first_tower": False},
+            "players": [],
+        }
+
+    tracker.update(game(5, duration_s=600))
+    macro = tracker.extract_features("blue", "red", [], [])[-3:]
+    assert macro == pytest.approx([2 * 5 / 15, 2 * 5 / 15, _bayes_rate(1, 1, 0.5, 5) - _bayes_rate(0, 1, 0.5, 5)])
+    assert tracker.team_gd["red"] == pytest.approx([-5 / 15])
+    assert tracker.team_kd["red"] == pytest.approx([-5 / 15])
+
+    for index in range(1, 17):
+        tracker.update(game(index, first_tower=index != 1))
+    assert len(tracker.team_gd["blue"]) == 15
+    assert tracker.team_gd["blue"] == pytest.approx([index / 15 for index in range(2, 17)])
+    assert tracker.team_kd["blue"] == pytest.approx([index / 15 for index in range(2, 17)])
+    assert tracker.team_ft["blue"] == [1] * 15
 
 
 def test_champion_profile_api(client, engine):

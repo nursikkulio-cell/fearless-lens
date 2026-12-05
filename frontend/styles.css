@@ -471,6 +471,8 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 .metric-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .metric-table th, .metric-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; font-size: 12.5px; }
 .metric-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+.metric-table tr.model-winner { background: rgba(16, 217, 138, 0.09); color: var(--green); }
+.metric-table tr.model-winner td { font-family: var(--font-mono); }
 
 /* Post-Series Draft Audit */
 .audit-games-strip {

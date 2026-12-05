@@ -235,6 +235,7 @@ function renderDraftUI(ev) {
     draft_meta: "Patch Meta",
     matchup_synergy: "Synergy/Counter",
     fearless_depth: "Fearless Depth",
+    macro_dominance: "Macro Dominance",
   };
   const fStrip = document.getElementById("factorStrip");
   fStrip.innerHTML = Object.entries(pred.breakdown_pp)
@@ -804,6 +805,19 @@ async function loadAndRenderBrief() {
 
 function renderMethodology() {
   const v = state.bootstrap.model_validation;
+  const ablationRows = (v.ablation || [])
+    .map((model) => {
+      const isFullModel = model.name === "FearlessLens Full Macro + Draft (12 feats)";
+      return `
+        <tr class="${isFullModel ? "model-winner" : ""}">
+          <td>${isFullModel ? `<strong>${escapeHtml(model.name)}</strong>` : escapeHtml(model.name)}</td>
+          <td>${(model.accuracy * 100).toFixed(1)}%</td>
+          <td>${model.brier.toFixed(4)}</td>
+          <td>${model.logloss.toFixed(4)}</td>
+          <td>${model.auc.toFixed(4)}</td>
+        </tr>`;
+    })
+    .join("");
   document.getElementById("methodologyContent").innerHTML = `
     <div class="card">
       <h3>Walk-Forward ML Draft Model Validation (Zero Data Leakage)</h3>
@@ -811,15 +825,11 @@ function renderMethodology() {
         Trained chronologically on official 2025–2026 GRID pro matches across LCK, LEC, LTA, and LCS. Every feature for game <em>t</em> is computed strictly from games prior to <em>t</em>.
       </p>
       <table class="metric-table">
-        <thead><tr><th>Model / Baseline</th><th>Accuracy</th><th>Brier ↓</th><th>Log Loss ↓</th></tr></thead>
-        <tbody>
-          <tr><td><strong>FearlessLens Full Draft + Comfort + Synergy Model</strong></td><td style="color:var(--green);font-family:var(--font-mono)"><strong>${(v.model_accuracy * 100).toFixed(1)}%</strong></td><td style="font-family:var(--font-mono)"><strong>${v.model_brier}</strong></td><td style="font-family:var(--font-mono)"><strong>${v.model_logloss}</strong></td></tr>
-          <tr><td>Team + Player Elo Baseline Only</td><td style="font-family:var(--font-mono)">${(v.elo_only_accuracy * 100).toFixed(1)}%</td><td style="font-family:var(--font-mono)">${v.elo_only_brier}</td><td style="font-family:var(--font-mono)">${v.elo_only_logloss}</td></tr>
-          <tr><td>Constant Blue-Side Prior (${(v.blue_prior_rate * 100).toFixed(1)}%)</td><td style="font-family:var(--font-mono)">${(v.blue_prior_rate * 100).toFixed(1)}%</td><td style="font-family:var(--font-mono)">${v.blue_prior_brier}</td><td style="font-family:var(--font-mono)">—</td></tr>
-        </tbody>
+        <thead><tr><th>Model</th><th>Accuracy</th><th>Brier ↓</th><th>Log Loss ↓</th><th>ROC-AUC ↑</th></tr></thead>
+        <tbody>${ablationRows}</tbody>
       </table>
       <p class="muted" style="margin-top:10px;font-family:var(--font-mono);font-size:11.5px;">
-        Total Valid Games: ${v.total_games} · Train: ${v.train_games} · Out-of-Sample Test: ${v.test_games} (${v.test_period}) · ROC-AUC: ${v.model_auc}
+        Total Valid Games: ${v.total_games} · Train: ${v.train_games} · Out-of-Sample Test: ${v.test_games} (${v.test_period}) · Blue-side prior: ${(v.blue_prior_rate * 100).toFixed(1)}%
       </p>
     </div>
 

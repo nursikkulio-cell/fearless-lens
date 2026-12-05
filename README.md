@@ -43,9 +43,10 @@ Evaluated chronologically on the final 25% of valid pro matches (**387 out-of-sa
 
 | Model | Accuracy | Brier Score ↓ | Log Loss ↓ | ROC-AUC ↑ |
 |---|---:|---:|---:|---:|
-| **FearlessLens Full Draft + Comfort + Synergy** | **64.9%** | **0.2227** | **0.6410** | **0.6780** |
-| Team + Player Elo Baseline | 61.5% | 0.2272 | 0.6499 | — |
-| Constant Blue-Side Prior | 51.2% | 0.2487 | — | — |
+| **FearlessLens Full Macro + Draft (12 feats)** | **65.9%** | **0.2199** | **0.6342** | **0.6868** |
+| Draft + Comfort Only (9 feats) | 64.6% | 0.2228 | 0.6410 | 0.6772 |
+| HistGradientBoosting (depth=3) | 61.8% | 0.2251 | 0.6432 | 0.6739 |
+| Team + Player Elo Baseline | 61.5% | 0.2272 | 0.6499 | 0.6681 |
 
 ## Quickstart (Using Local GRID Starter Clone)
 
