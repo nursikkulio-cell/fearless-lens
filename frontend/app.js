@@ -312,6 +312,42 @@ function renderDraftUI(ev) {
   renderPicks("bluePicksList", ev.blue_picks, "blue");
   renderPicks("redPicksList", ev.red_picks, "red");
 
+  function renderCompBalance(containerId, comp) {
+    const el = document.getElementById(containerId);
+    if (!comp) {
+      el.innerHTML = "";
+      return;
+    }
+    const ad = comp.ad_count + comp.mixed_count * 0.5;
+    const ap = comp.ap_count + comp.mixed_count * 0.5;
+    const damageTotal = ad + ap;
+    const adPct = damageTotal ? Math.round((ad / damageTotal) * 100) : 0;
+    const apPct = damageTotal ? 100 - adPct : 0;
+    const warnings = comp.warnings || [];
+    const warningHtml = warnings.length
+      ? warnings.map((warning) => `<span class="comp-warning ${warning.startsWith("Heavy") || warning === "No Frontline" ? "risk" : ""}">${escapeHtml(warning)}</span>`).join("")
+      : `<span class="comp-clear">No major risks</span>`;
+    el.innerHTML = `
+      <div class="comp-balance-head">
+        <span class="comp-balance-title">Team Comp Balance</span>
+        <span class="comp-score">${comp.balance_score}/100</span>
+      </div>
+      <div class="comp-damage-labels"><span>AD ${adPct}%</span><span>AP ${apPct}%</span></div>
+      <div class="comp-damage-track ${damageTotal ? "" : "empty"}" aria-label="AD ${adPct} percent, AP ${apPct} percent">
+        <span class="comp-damage-ad" style="width:${adPct}%"></span>
+        <span class="comp-damage-ap" style="width:${apPct}%"></span>
+      </div>
+      <div class="comp-badges">
+        <span class="comp-badge">Frontline ${comp.frontline_count}</span>
+        <span class="comp-badge">Engage ${comp.engage_count}</span>
+        <span class="comp-badge">Waveclear ${comp.waveclear_count}</span>
+        <span class="comp-badge archetype">${escapeHtml(comp.archetype)}</span>
+      </div>
+      <div class="comp-warnings">${warningHtml}</div>`;
+  }
+  renderCompBalance("blueCompBalance", ev.comp_balance?.blue);
+  renderCompBalance("redCompBalance", ev.comp_balance?.red);
+
   // Render AI Recommendations
   document.getElementById("fearlessLockedBadge").textContent = `${ev.fearless_locked_count} Fearless Locked`;
   const recList = document.getElementById("recommendationsList");
@@ -331,6 +367,12 @@ function renderDraftUI(ev) {
           r.action === "ban"
             ? `<span class="rec-delta ${isPinch ? "pinch-tag" : "ban-tag"}">${isPinch ? "PINCH BAN" : `BAN · ${r.record}`}</span>`
             : `<span class="rec-delta">${r.delta_pp >= 0 ? "+" : ""}${r.delta_pp.toFixed(1)} pp (${r.win_pct_if_picked}%)</span>`;
+        const tagHtml = (r.tags || []).length
+          ? `<div class="rec-tags">${r.tags.map((tag) => {
+              const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
+              return `<span class="rec-tag ${cls}">${escapeHtml(tag)}</span>`;
+            }).join("")}</div>`
+          : "";
         return `
           <button class="rec-card ${isPinch ? "pinch-card" : ""}" data-champ="${r.champion}" data-role="${r.target_role || ""}">
             ${renderAvatarHtml(r.champion)}
@@ -340,6 +382,7 @@ function renderDraftUI(ev) {
                 ${metricHtml}
               </div>
               <div class="rec-reason">${r.reason}</div>
+              ${tagHtml}
             </div>
           </button>`;
       })

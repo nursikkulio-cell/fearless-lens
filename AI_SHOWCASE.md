@@ -49,6 +49,20 @@ Running a live browser test on Junie's changes immediately confirmed **0 console
 
 ---
 
+### Case Study #2: Shipping "Team Comp Balance & Archetype Analysis" (Upgraded Reasoning Model in Air)
+
+Purely statistical draft recommenders share a notorious LoL coaching flaw: they can recommend a 4th or 5th AD champion into an all-AD draft, leaving the team exposed to Armor stacking or lacking hard engage.
+
+After generating a curated 173-champion tactical trait catalog (`backend/champion_traits.py`, covering 100% of all 156 GRID champions including 2026 releases `Yunara`, `Zaahen`, `Mel`, and `Ambessa`), I switched **JetBrains Air** to a higher-tier reasoning model (**GPT-6.2 Sol Extra High** under JetBrains AI Ultimate) and delegated full-stack composition integration to **Junie**:
+- Built `analyze_team_comp(picks)` in `backend/draft_engine.py` computing AP/AD/Mixed/Utility splits, frontline/engage/waveclear counts, scaling archetype (*Early Skirmish*, *Mid-Game Teamfight*, *Late Scaling*, *Balanced*), a `0–100` balance score, and coach warnings (*Heavy AD — vulnerable to Armor stacking*, *No Frontline*, *Low Hard Engage*, *Weak Waveclear*).
+- Wired deterministic composition bonuses/penalties directly into the live PICK recommender (`+3.5` when fixing an AP/AD/frontline/engage deficit; `-4.0` when stacking a 4th pure AD/AP pick) with explicit tag chips (`Fixes AP Damage`, `Adds Frontline`, `Heavy AD Risk`).
+- Added compact live Blue/Red Team Comp Balance widgets directly inside the Fearless War Room (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`).
+- Expanded `tests/test_engine.py` to **9 passing tests** verifying warning thresholds, balanced comp scoring, pick-advisor adjustments, and both sides of the API response.
+
+![Junie on GPT-6.2 Sol Extra High completing Team Comp Balance across 5 files with 9 pytest tests passing](docs/images/junie_comp_balance_session.jpg)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |

@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
-from backend.draft_engine import DRAFT_SEQUENCE, ROLES, load_engine
+from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, load_engine
 from backend.ml_model import DraftPredictor, FEATURE_NAMES
 
 
@@ -116,6 +116,73 @@ def test_partial_draft_five_slot_padding():
     assert partial["exp"] == pytest.approx((4 * 1.45 + math.log1p(5)) / 5)
 
 
+def test_analyze_team_comp_warnings_and_balanced_score():
+    all_ad = analyze_team_comp([{"champion": name} for name in ("Garen", "Darius", "Jayce", "Zed")])
+    assert all_ad["ad_count"] == 4
+    assert "Heavy AD — vulnerable to Armor stacking" in all_ad["warnings"]
+
+    balanced = analyze_team_comp([{"champion": name} for name in ("Sion", "Sejuani", "Orianna", "Jinx", "Nautilus")])
+    assert balanced["ad_count"] == 2
+    assert balanced["ap_count"] == 2
+    assert balanced["utility_count"] == 1
+    assert balanced["balance_score"] >= 90
+    assert balanced["warnings"] == []
+    assert balanced["archetype"] == "Balanced"
+
+
+def test_evaluate_draft_comp_adjustments_are_tagged():
+    bundle = {
+        "feature_names": FEATURE_NAMES,
+        "scaler_mean": [0] * len(FEATURE_NAMES),
+        "scaler_scale": [1] * len(FEATURE_NAMES),
+        "coef": [0] * len(FEATURE_NAMES),
+        "intercept": 0,
+        "team_elo": {"blue": 1500, "red": 1500},
+        "player_elo": {},
+        "team_form": {},
+        "player_champ": {},
+        "player_top4": {},
+        "champ_stats": {},
+        "synergy": {},
+        "counter": {},
+    }
+    engine = ScoutingEngine([], bundle)
+    engine.team_rosters = {
+        side: {role: {"player_id": f"{side}-{role}", "player_name": f"{side} {role}"} for role in ROLES}
+        for side in ("blue", "red")
+    }
+    engine.champions = {"Aurelion Sol", "Kindred", "Leona"}
+    engine.champ_roles = {
+        "Garen": ["TOP"], "Jayce": ["JGL"], "Zed": ["BOT"],
+        "Aurelion Sol": ["MID"], "Kindred": ["MID"], "Leona": ["SUP"],
+    }
+    engine.champ_global = {champion: [0, 0] for champion in engine.champions}
+    engine.champ_bans = {champion: 0 for champion in engine.champions}
+    engine.predictor = type("NeutralPredictor", (), {"predict": lambda self, *args: {"blue_win_prob": 0.5, "red_win_prob": 0.5}})()
+    engine.compute_pinch_radar = lambda *args: []
+
+    result = engine.evaluate_draft_state(
+        blue_team_id="blue",
+        red_team_id="red",
+        game_number=1,
+        fearless_locked=[],
+        blue_bans=[],
+        red_bans=[],
+        blue_picks=[
+            {"champion": "Garen", "role": "TOP"},
+            {"champion": "Jayce", "role": "JGL"},
+            {"champion": "Zed", "role": "BOT"},
+        ],
+        red_picks=[],
+        step_index=10,
+    )
+    recs = {item["champion"]: item for item in result["recommendations"]}
+    assert recs["Aurelion Sol"]["score"] == pytest.approx(3.5)
+    assert "Fixes AP Damage" in recs["Aurelion Sol"]["tags"]
+    assert recs["Kindred"]["score"] == pytest.approx(-4.0)
+    assert "Heavy AD Risk" in recs["Kindred"]["tags"]
+
+
 def test_api_endpoints(client):
     r = client.get("/api/health")
     assert r.status_code == 200
@@ -128,6 +195,17 @@ def test_api_endpoints(client):
     assert len(data["featured_series"]) >= 10
 
     opp_id = data["teams"][1]["team_id"]
+    draft = client.post("/api/draft/evaluate", json={
+        "blue_team_id": "47351",
+        "red_team_id": opp_id,
+        "blue_picks": [],
+        "red_picks": [],
+        "step_index": 0,
+    })
+    assert draft.status_code == 200
+    assert set(draft.json()["comp_balance"]) == {"blue", "red"}
+    assert draft.json()["comp_balance"]["blue"]["balance_score"] == 0
+
     htw = client.get("/api/matchup/how-to-win", params={"our_team_id": "47351", "opp_team_id": opp_id})
     assert htw.status_code == 200
     htw_json = htw.json()

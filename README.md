@@ -9,7 +9,8 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 1. **Interactive Hard Fearless Draft War Room (BO3 / BO5)**
    - Authentic 20-step competitive pick/ban sequence with automatic **Hard Fearless Lockout** across Games 1–5.
    - **Live Calibrated ML Win-Rate Predictor** with transparent factor attribution (Team & Player Elo, Blue Side, Player Comfort, Patch Meta, Synergy/Counter, Fearless Depth).
-   - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, and synergy/counter tags.
+   - **Real-Time AI Pick & Ban Recommendations** backed by counterfactual win-rate delta (`+Δ pp`), player mastery records, flex value, **Team Comp Balance** bonuses/penalties (`AP/AD split`, `Frontline`, `Engage`, `Waveclear`, `Scaling`), and synergy/counter tags.
+   - **Live Team Comp Balance Widgets:** per-side AP/AD bar, archetype badge, and instant coach comp warnings (*Heavy AD*, *No Frontline*, *Low Hard Engage*).
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
    - **Pro BO5 Series Replay Loader:** jump straight into real 2026 BO5 decider games (e.g., LCS Split 3) with prior-game picks pre-locked.
 

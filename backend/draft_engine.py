@@ -7,6 +7,7 @@ import math
 import pathlib
 from typing import Any
 
+from backend.champion_traits import get_champion_traits
 from backend.ml_model import DraftPredictor, _bayes_rate
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -44,6 +45,80 @@ def _pct(num: float, den: float) -> float:
 
 def _avg(vals: list[float]) -> float:
     return round(sum(vals) / len(vals), 2) if vals else 0.0
+
+
+def analyze_team_comp(picks: list[dict[str, str]]) -> dict[str, Any]:
+    """Summarize damage, tactical coverage, scaling, and composition risks."""
+    counts = {
+        "ad_count": 0,
+        "ap_count": 0,
+        "mixed_count": 0,
+        "utility_count": 0,
+        "frontline_count": 0,
+        "engage_count": 0,
+        "waveclear_count": 0,
+    }
+    scaling_counts = {phase: 0 for phase in ("EARLY", "MID", "LATE")}
+
+    for pick in picks:
+        traits = get_champion_traits(pick.get("champion", ""))
+        damage_type = traits.get("damage_type")
+        if damage_type == "AD":
+            counts["ad_count"] += 1
+        elif damage_type == "AP":
+            counts["ap_count"] += 1
+        elif damage_type == "UTILITY":
+            counts["utility_count"] += 1
+        else:
+            counts["mixed_count"] += 1
+        counts["frontline_count"] += int(bool(traits.get("frontline")))
+        counts["engage_count"] += int(bool(traits.get("engage")))
+        counts["waveclear_count"] += int(bool(traits.get("waveclear")))
+        phase = traits.get("scaling", "MID")
+        if phase in scaling_counts:
+            scaling_counts[phase] += 1
+
+    pick_count = len(picks)
+    effective_ad = counts["ad_count"] + counts["mixed_count"] * 0.5
+    effective_ap = counts["ap_count"] + counts["mixed_count"] * 0.5
+    total_damage = effective_ad + effective_ap
+    damage_balance = 30.0 * (1.0 - abs(effective_ad - effective_ap) / total_damage) if total_damage else 0.0
+    frontline_score = 20.0 if counts["frontline_count"] >= 2 else 14.0 if counts["frontline_count"] else 0.0
+    engage_score = 20.0 if counts["engage_count"] >= 2 else 14.0 if counts["engage_count"] else 0.0
+    waveclear_score = 15.0 if counts["waveclear_count"] >= 2 else 10.0 if counts["waveclear_count"] else 0.0
+    scaling_score = 15.0 * sum(value > 0 for value in scaling_counts.values()) / 3.0
+    balance_score = int(round(max(0.0, min(100.0, damage_balance + frontline_score + engage_score + waveclear_score + scaling_score))))
+
+    dominant_phase, dominant_count = max(scaling_counts.items(), key=lambda item: (item[1], item[0]))
+    if dominant_count >= 3 and dominant_count > pick_count / 2:
+        archetype = {
+            "EARLY": "Early Skirmish",
+            "MID": "Mid-Game Teamfight",
+            "LATE": "Late Scaling",
+        }[dominant_phase]
+    else:
+        archetype = "Balanced"
+
+    warnings = []
+    if pick_count >= 3 and counts["ad_count"] >= 3 and counts["ap_count"] == 0:
+        warnings.append("Heavy AD — vulnerable to Armor stacking")
+    if pick_count >= 3 and counts["ap_count"] >= 3 and counts["ad_count"] == 0:
+        warnings.append("Heavy AP — vulnerable to MR stacking")
+    if pick_count >= 3 and counts["frontline_count"] == 0:
+        warnings.append("No Frontline")
+    if pick_count >= 3 and counts["engage_count"] == 0:
+        warnings.append("Low Hard Engage")
+    if pick_count >= 4 and counts["waveclear_count"] == 0:
+        warnings.append("Weak Waveclear")
+
+    return {
+        **counts,
+        "pick_count": pick_count,
+        "scaling_counts": scaling_counts,
+        "archetype": archetype,
+        "balance_score": balance_score,
+        "warnings": warnings,
+    }
 
 
 class ScoutingEngine:
@@ -959,6 +1034,10 @@ class ScoutingEngine:
 
         b_picks = hydrate(blue_picks, blue_roster)
         r_picks = hydrate(red_picks, red_roster)
+        comp_balance = {
+            "blue": analyze_team_comp(b_picks),
+            "red": analyze_team_comp(r_picks),
+        }
 
         cur_unavail = set(blue_bans) | set(red_bans) | {p["champion"] for p in b_picks} | {p["champion"] for p in r_picks}
         all_unavail = locked_set | cur_unavail
@@ -1100,11 +1179,11 @@ class ScoutingEngine:
                                 cands.add(k[len(pref):])
                     role_meta = sorted(
                         (c for c in self.champions if role in self.champ_roles.get(c, [])),
-                        key=lambda c: -(self.champ_global[c][0] + self.champ_bans[c]),
+                        key=lambda c: (-(self.champ_global[c][0] + self.champ_bans[c]), c),
                     )[:10]
                     cands.update(role_meta)
 
-                    for ch in cands:
+                    for ch in sorted(cands):
                         if ch in all_unavail:
                             continue
                         new_pick = {"role": role, "champion": ch, "player_id": pid, "player_name": pname}
@@ -1138,6 +1217,31 @@ class ScoutingEngine:
                                 break
 
                         composite = (delta_pp * 10.0) + (min(gn, 10) * 1.4) + flex_bonus
+                        comp_tags = []
+                        comp_adjustment = 0.0
+                        current_comp = comp_balance[act_side]
+                        if len(our_picks) >= 2:
+                            traits = get_champion_traits(ch)
+                            damage_type = traits.get("damage_type")
+                            if current_comp["ap_count"] == 0 and damage_type in ("AP", "MIXED"):
+                                comp_adjustment += 3.5
+                                comp_tags.append("Fixes AP Damage")
+                            if current_comp["ad_count"] == 0 and damage_type in ("AD", "MIXED"):
+                                comp_adjustment += 3.5
+                                comp_tags.append("Fixes AD Damage")
+                            if current_comp["frontline_count"] == 0 and traits.get("frontline"):
+                                comp_adjustment += 3.5
+                                comp_tags.append("Adds Frontline")
+                            if current_comp["engage_count"] == 0 and traits.get("engage"):
+                                comp_adjustment += 3.5
+                                comp_tags.append("Adds Engage")
+                            if current_comp["ad_count"] >= 3 and damage_type == "AD":
+                                comp_adjustment -= 4.0
+                                comp_tags.append("Heavy AD Risk")
+                            if current_comp["ap_count"] >= 3 and damage_type == "AP":
+                                comp_adjustment -= 4.0
+                                comp_tags.append("Heavy AP Risk")
+                        composite += comp_adjustment
                         reasons = []
                         if gn >= 2:
                             reasons.append(f"{pname}: {gw}W-{gn-gw}L ({_pct(gw, gn):.0f}% WR)")
@@ -1161,7 +1265,7 @@ class ScoutingEngine:
                                 "win_rate": _pct(gw, gn) if gn > 0 else _pct(cw, cn),
                                 "games": gn,
                                 "is_flex": is_flex,
-                                "tags": tags,
+                                "tags": tags + comp_tags,
                                 "reason": " · ".join(reasons),
                             }
                         )
@@ -1171,7 +1275,7 @@ class ScoutingEngine:
                     c = item["champion"]
                     if c not in best_by_champ or item["score"] > best_by_champ[c]["score"]:
                         best_by_champ[c] = item
-                recommendations = sorted(best_by_champ.values(), key=lambda x: -x["score"])[:6]
+                recommendations = sorted(best_by_champ.values(), key=lambda x: (-x["score"], x["champion"], x["target_role"]))[:6]
 
         return {
             "game_number": game_number,
@@ -1181,6 +1285,7 @@ class ScoutingEngine:
             "prediction": pred,
             "blue_picks": b_picks,
             "red_picks": r_picks,
+            "comp_balance": comp_balance,
             "fearless_locked_count": len(locked_set),
             "pinch_radar": {
                 "blue": blue_pinch,

@@ -253,6 +253,30 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 }
 
 .pick-list { display: flex; flex-direction: column; gap: 8px; }
+.comp-balance {
+  margin-top: 12px; padding: 10px; border: 1px solid var(--border);
+  border-radius: 9px; background: rgba(18, 29, 51, 0.62);
+}
+.comp-balance-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.comp-balance-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.comp-score { color: var(--muted); font: 10px var(--font-mono); }
+.comp-damage-labels { display: flex; justify-content: space-between; color: var(--muted); font: 9px var(--font-mono); margin-bottom: 4px; }
+.comp-damage-track { display: flex; height: 7px; overflow: hidden; border-radius: 8px; background: var(--surface-3); }
+.comp-damage-track.empty { background: rgba(142, 162, 196, 0.12); }
+.comp-damage-ad { background: linear-gradient(90deg, #ed6672, #ff4655); }
+.comp-damage-ap { background: linear-gradient(90deg, #418bff, #00b4ff); }
+.comp-badges, .comp-warnings, .rec-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.comp-badges { margin-top: 8px; }
+.comp-badge, .comp-warning, .comp-clear, .rec-tag {
+  display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 5px;
+  font-size: 9px; line-height: 1.4; border: 1px solid var(--border);
+}
+.comp-badge { color: var(--muted); background: rgba(148, 179, 224, 0.06); }
+.comp-badge.archetype { color: var(--blue); border-color: rgba(0, 180, 255, 0.28); }
+.comp-warnings { margin-top: 7px; }
+.comp-warning { color: #ffd26b; border-color: rgba(245, 183, 0, 0.35); background: var(--gold-dim); }
+.comp-warning.risk { color: #ff8a93; border-color: rgba(255, 70, 85, 0.4); background: var(--red-dim); }
+.comp-clear { color: var(--green); border-color: rgba(16, 217, 138, 0.25); background: var(--green-dim); }
 .pick-slot {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 10px; border-radius: 10px;
@@ -310,6 +334,10 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 .rec-delta.ban-tag { color: var(--red); }
 .rec-delta.pinch-tag { color: var(--gold); }
 .rec-reason { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
+.rec-tags { margin-top: 5px; }
+.rec-tag { color: var(--muted); background: rgba(148, 179, 224, 0.06); }
+.rec-tag.comp-fix { color: var(--green); border-color: rgba(16, 217, 138, 0.3); background: var(--green-dim); }
+.rec-tag.comp-risk { color: #ff8a93; border-color: rgba(255, 70, 85, 0.35); background: var(--red-dim); }
 
 .picker-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .picker-controls input { flex: 1; min-width: 180px; }
