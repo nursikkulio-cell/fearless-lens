@@ -170,6 +170,16 @@ Real pro staffs rehearse Fearless drafts under stage pressure—**30 seconds per
 
 ---
 
+### Case Study #11: Draft Tree Branch Comparator (`Branch A vs Branch B`) & Reproducible Research Notebook (`PyCharm Scientific / DataSpell`)
+
+Pro coaching staffs evaluate **branching Draft Trees** rather than isolated linear drafts, and validate macro hypotheses in reproducible notebooks.
+- **Side-by-Side Draft Tree Diff:** Added `Compare` toggles across Draft Playbook cards plus a one-click **`Compare Demo Branches`** button that simulates two complete 20/20 Game 4 branches (`Branch A — Pinch Bot Pool` vs `Branch B — Deny Support Synergy`), comparing Win% EV (`65.7%` vs `66.6%`, `+0.9 pp`), Team Comp Balance (`85/100` vs `86/100`), factor attribution, and unique picks highlighted in gold (`0` console errors, zero overflow).
+- **Reproducible JetBrains Scientific / DataSpell Notebook (`notebooks/fearless_macro_research.ipynb`):** Clean nbformat-4 Jupyter notebook reproducing all 4 empirical findings locally (100% Hard Fearless compliance across 556 multi-game series, Season 2026 First Selection Blue vs Red splits, Tier-1 `GD@15` / `60s Setup` team rankings, and 4-model walk-forward ML ablation), validated by automated AST/compilation testing (**35/35 pytest passing**).
+
+![Side-by-side Draft Tree Branch Comparison (Branch A vs Branch B) inside FearlessLens Draft Playbook](docs/images/draft_tree_compare.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -181,6 +191,7 @@ Real pro staffs rehearse Fearless drafts under stage pressure—**30 seconds per
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 34 automated backend/API/ML/security/telemetry/AI-coach regression tests verified inside PyCharm & JetBrains Air.
+- `tests/test_engine.py` — 35 automated backend/API/ML/security/telemetry/AI-coach/notebook regression tests verified inside PyCharm & JetBrains Air.
+- `notebooks/fearless_macro_research.ipynb` — Reproducible quantitative research notebook for PyCharm Scientific / JetBrains DataSpell (zero raw GRID data committed).
 - `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

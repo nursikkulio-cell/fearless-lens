@@ -227,6 +227,7 @@
               <span class="muted">Save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally or share as JSON</span>
             </div>
             <div class="playbook-toolbar">
+              <button id="seedBranchesBtn" class="btn btn-secondary btn-sm" type="button" title="Generate two C9 Game 4 draft branches (Branch A vs Branch B) to compare side-by-side">Compare Demo Branches</button>
               <button id="exportScenariosBtn" class="btn btn-secondary btn-sm" type="button">Export JSON</button>
               <button id="importScenariosBtn" class="btn btn-ghost btn-sm" type="button">Import JSON</button>
               <input id="importScenariosInput" type="file" accept="application/json,.json" hidden />
@@ -238,6 +239,7 @@
             <button id="saveScenarioBtn" class="btn btn-primary" type="button">Save Scenario</button>
           </div>
           <div id="playbookStatus" class="muted" aria-live="polite"></div>
+          <div id="branchComparePanel" class="branch-compare-panel" aria-live="polite"></div>
           <div id="savedScenariosList" class="scenarios-list"></div>
         </div>
       </section>

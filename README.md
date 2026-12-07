@@ -13,7 +13,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
    - **Manual Fearless Lockout Quick-Editor:** type-ahead search (`+ Lock`) and per-chip removal (`×`) in the Series Fearless Lockout Tray so coaches can enter or edit prior-game lockouts in seconds during live BO3/BO5 stage prep.
    - **Live Team Comp Balance Widgets:** per-side AP/AD bar, archetype badge, and instant coach comp warnings (*Heavy AD*, *No Frontline*, *Low Hard Engage*).
    - **Flex Role Swap on Pick Cards:** reassign or swap roles (`TOP/JGL/MID/BOT/SUP`) on any drafted champion to resolve flex-pick ambiguity—immediately rebinding roster players and recalculating ML Win Probability, Player Comfort, and Pool-Pinch Radar.
-   - **Draft Playbook (Saved Scenarios & Coach Notes):** save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally (`localStorage`) with one-click **Load / Delete** and **Export / Import JSON** sharing.
+   - **Draft Playbook & Draft Tree Comparator (`Branch A vs Branch B`):** save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally (`localStorage`) with one-click **Load / Delete**, **Export / Import JSON**, and side-by-side **Branch A vs Branch B** comparison (Win% EV delta, Comp Balance scores, factor breakdown, unique picks diff, plus one-click **`Compare Demo Branches`**).
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
    - **Live Stage Simulator (`⚔️ Spar vs Enemy AI Coach` + `⏱ 30s Stage Shot Clock`):** rehearse a full BO3/BO5 Fearless draft against a data-driven Opponent AI Coach (`POST /api/draft/ai-move`) that blends live counterfactual EV with that opponent's real historical GRID ban/opening tendencies and logs every move's rationale in real time under an optional 30-second LCS stage countdown.
    - **Broadcast Splash Pick Cards & 20-Step Phase Timeline:** official Riot Splash Art horizontal banners (`156/156` verified HTTP 200) with directional contrast scrims, lock-in motion, live win-probability delta badge (`Blue +2.7 pp`), 20-step phase strip (`BAN P1 · PICK P1 · BAN P2 · PICK P2`), and one-click **`⚡ C9 G4 Demo`** button jumping straight into LCS Split 3 Game 4 with 30 Fearless lockouts.
@@ -40,7 +40,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 ## Built with JetBrains Tools
 
-This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate). See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full AI-Powered Workflow Story, screenshots from PyCharm + Air/Junie, and verification walkthrough.
+This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 11-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`35/35 pytest`).
 
 ![FearlessLens Broadcast Esports War Room — 1-Click C9 Game 4 Fearless Demo](docs/images/broadcast_war_room_v2.png)
 

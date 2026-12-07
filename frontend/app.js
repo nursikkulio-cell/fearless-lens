@@ -59,6 +59,7 @@ const state = {
   sparMode: "manual",
   stageClockEnabled: false,
   aiCoachLog: [],
+  comparedScenarioIds: [],
   // Per-game history: { 1: [...champs], 2: [...champs], ... }
   seriesLockedByGame: {},
   // Current game draft actions stack: [{step, side, action, champion, role}]
@@ -94,6 +95,7 @@ let stageClockEndAt = 0;
 let aiTurnPaused = false;
 let demoLoadToken = 0;
 let replayLoadToken = 0;
+let compareRequest = 0;
 const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
@@ -187,24 +189,12 @@ async function apiPost(path, body, signal) {
   return r.json();
 }
 
-function getAllFearlessLocked() {
-  const locked = [];
-  for (const [gnum, champs] of Object.entries(state.seriesLockedByGame)) {
-    if (Number(gnum) < state.gameNumber) {
-      for (const c of champs) {
-        if (!locked.includes(c)) locked.push(c);
-      }
-    }
-  }
-  return locked;
-}
-
-function getCurrentDraftCollections() {
+function getCurrentDraftCollections(history = state.history) {
   const blueBans = [];
   const redBans = [];
   const bluePicks = [];
   const redPicks = [];
-  for (const item of state.history) {
+  for (const item of history) {
     if (item.action === "ban") {
       if (item.side === "blue") blueBans.push(item.champion);
       else redBans.push(item.champion);
@@ -217,19 +207,32 @@ function getCurrentDraftCollections() {
   return { blueBans, redBans, bluePicks, redPicks };
 }
 
-function buildDraftPayload() {
-  const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections();
+function getAllFearlessLocked(gameNumber = state.gameNumber, seriesLockedByGame = state.seriesLockedByGame) {
+  const locked = [];
+  for (const [gnum, champs] of Object.entries(seriesLockedByGame)) {
+    if (Number(gnum) < gameNumber) {
+      for (const champion of champs) {
+        if (!locked.includes(champion)) locked.push(champion);
+      }
+    }
+  }
+  return locked;
+}
+
+function buildDraftPayload(snapshot = null) {
+  const draft = snapshot || state;
+  const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections(draft.history);
   return {
-    blue_team_id: state.blueTeamId,
-    red_team_id: state.redTeamId,
-    first_pick_side: state.firstPickSide,
-    game_number: state.gameNumber,
-    fearless_locked: getAllFearlessLocked(),
+    blue_team_id: draft.blueTeamId,
+    red_team_id: draft.redTeamId,
+    first_pick_side: draft.firstPickSide || "blue",
+    game_number: draft.gameNumber,
+    fearless_locked: getAllFearlessLocked(draft.gameNumber, draft.seriesLockedByGame),
     blue_bans: blueBans,
     red_bans: redBans,
     blue_picks: bluePicks,
     red_picks: redPicks,
-    step_index: state.history.length,
+    step_index: draft.history.length,
   };
 }
 
@@ -424,8 +427,10 @@ function renderSavedScenarios() {
   const list = document.getElementById("savedScenariosList");
   if (!list) return;
   const scenarios = readSavedScenarios();
+  state.comparedScenarioIds = state.comparedScenarioIds.filter((id) => scenarios.some((scenario) => scenario.id === id)).slice(-2);
   if (!scenarios.length) {
     list.innerHTML = `<div class="scenario-empty">No saved scenarios yet. Save the current draft branch to add it to your playbook.</div>`;
+    void updateBranchComparison(scenarios);
     return;
   }
   list.innerHTML = scenarios.map((scenario) => {
@@ -444,11 +449,100 @@ function renderSavedScenarios() {
         <div class="scenario-card-meta"><span>${escapeHtml(savedDate)}</span></div>
         <p class="scenario-card-notes">${escapeHtml(notesPreview || "No coach notes added.")}</p>
         <div class="scenario-card-actions">
+          <button type="button" class="btn btn-ghost btn-sm ${state.comparedScenarioIds.includes(scenario.id) ? "active-compare" : ""}" data-scenario-action="compare" data-scenario-id="${escapeHtml(scenario.id)}">${state.comparedScenarioIds.includes(scenario.id) ? "Comparing ✓" : "Compare"}</button>
           <button type="button" class="btn btn-secondary btn-sm" data-scenario-action="load" data-scenario-id="${escapeHtml(scenario.id)}">Load</button>
           <button type="button" class="btn btn-danger-ghost btn-sm" data-scenario-action="delete" data-scenario-id="${escapeHtml(scenario.id)}">Delete</button>
         </div>
       </article>`;
   }).join("");
+  void updateBranchComparison(scenarios);
+}
+
+function formatCompareNumber(value, digits = 1) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(digits) : "—";
+}
+
+function renderComparedPicks(branchA, branchB, side) {
+  const key = `${side}_picks`;
+  const picksA = branchA[key] || [];
+  const picksB = branchB[key] || [];
+  const namesA = new Set(picksA.map((pick) => pick.champion));
+  const namesB = new Set(picksB.map((pick) => pick.champion));
+  const chips = (picks, otherNames) => picks.length
+    ? picks.map((pick) => `<span class="branch-pick-chip ${otherNames.has(pick.champion) ? "" : "unique"}">${escapeHtml(pick.champion)}${pick.role ? ` · ${escapeHtml(pick.role)}` : ""}</span>`).join("")
+    : `<span class="muted">No picks yet</span>`;
+  return `<div class="branch-pick-diff"><div><strong>Branch A · ${side.toUpperCase()}</strong><div class="branch-pick-chips">${chips(picksA, namesB)}</div></div><div><strong>Branch B · ${side.toUpperCase()}</strong><div class="branch-pick-chips">${chips(picksB, namesA)}</div></div></div>`;
+}
+
+function renderComparedComp(comp, side) {
+  const value = comp?.[side] || {};
+  const mixed = Number(value.mixed_count) || 0;
+  const ad = (Number(value.ad_count) || 0) + mixed * 0.5;
+  const ap = (Number(value.ap_count) || 0) + mixed * 0.5;
+  const warnings = Array.isArray(value.warnings) && value.warnings.length
+    ? value.warnings.map((warning) => `<span class="branch-warning">${escapeHtml(warning)}</span>`).join("")
+    : `<span class="muted">No coach warnings</span>`;
+  return `<div class="branch-comp-row"><strong>${side.toUpperCase()} · ${escapeHtml(value.balance_score ?? "—")}/100</strong><span>${escapeHtml(value.archetype || "—")} · AD ${formatCompareNumber(ad, 1)} / AP ${formatCompareNumber(ap, 1)}</span><div class="branch-warnings">${warnings}</div></div>`;
+}
+
+function renderBranchComparison(scenarioA, scenarioB, evalA, evalB) {
+  const predA = evalA.prediction || {};
+  const predB = evalB.prediction || {};
+  const blueA = Number(predA.blue_win_pct);
+  const blueB = Number(predB.blue_win_pct);
+  const delta = Number.isFinite(blueA) && Number.isFinite(blueB) ? Number((blueA - blueB).toFixed(1)) : null;
+  const deltaLabel = delta === null ? "Blue EV unavailable" : Math.abs(delta) < 0.05
+    ? "Even Blue EV · Δ 0.0 pp"
+    : `Branch ${delta > 0 ? "A" : "B"} +${Math.abs(delta).toFixed(1)} pp Blue EV`;
+  const lockCount = (scenario) => Object.entries(scenario.seriesLockedByGame)
+    .filter(([game]) => Number(game) < scenario.gameNumber)
+    .reduce((total, [, champions]) => total + champions.length, 0);
+  const meta = (scenario) => `G${scenario.gameNumber} · ${lockCount(scenario)} Fearless locks · First pick ${scenario.firstPickSide.toUpperCase()}`;
+  const factorLabels = {
+    player_comfort: "Player Comfort",
+    matchup_synergy: "Synergy/Counter",
+    fearless_depth: "Fearless Depth",
+    macro_dominance: "Macro Dominance",
+  };
+  const factorValue = (prediction, key) => {
+    const value = Number(prediction.breakdown_pp?.[key]);
+    if (!Number.isFinite(value)) return "—";
+    return `${value > 0 ? "+" : ""}${value.toFixed(1)} pp`;
+  };
+  const branchCard = (scenario, evaluation, prediction, label) => `
+    <article class="branch-compare-card">
+      <div class="branch-compare-card-head"><span class="branch-label">${label}</span><strong>${escapeHtml(scenario.name)}</strong></div>
+      <div class="branch-meta">${escapeHtml(meta(scenario))}</div>
+      <div class="branch-probabilities"><span>Blue <strong>${formatCompareNumber(prediction.blue_win_pct)}%</strong></span><span>Red <strong>${formatCompareNumber(prediction.red_win_pct)}%</strong></span></div>
+      <div class="branch-compare-section"><h5>Team Comp Balance</h5>${renderComparedComp(evaluation.comp_balance, "blue")}${renderComparedComp(evaluation.comp_balance, "red")}</div>
+      <div class="branch-compare-section"><h5>Key Factor Attribution</h5><div class="branch-factors">${Object.entries(factorLabels).map(([key, title]) => `<span>${title}<strong>${factorValue(prediction, key)}</strong></span>`).join("")}</div></div>
+    </article>`;
+  return `
+    <div class="branch-compare-header"><div><h4>Draft Tree Branch Comparison: Branch A vs Branch B</h4><span class="branch-delta">${escapeHtml(deltaLabel)}</span></div><button type="button" class="btn btn-ghost btn-sm" data-branch-compare-clear>Clear Comparison</button></div>
+    <div class="branch-compare-grid">${branchCard(scenarioA, evalA, predA, "BRANCH A")}${branchCard(scenarioB, evalB, predB, "BRANCH B")}</div>
+    <div class="branch-compare-section branch-draft-diff"><h5>Drafted Champions Diff · Unique picks highlighted</h5>${renderComparedPicks(evalA, evalB, "blue")}${renderComparedPicks(evalA, evalB, "red")}</div>`;
+}
+
+async function updateBranchComparison(scenarios = readSavedScenarios()) {
+  const panel = document.getElementById("branchComparePanel");
+  if (!panel) return;
+  const selected = state.comparedScenarioIds.map((id) => scenarios.find((scenario) => scenario.id === id)).filter(Boolean);
+  if (selected.length !== 2) {
+    compareRequest++;
+    panel.innerHTML = "";
+    return;
+  }
+  const request = ++compareRequest;
+  panel.innerHTML = `<div class="branch-compare-loading">Evaluating both draft branches…</div>`;
+  try {
+    const [evalA, evalB] = await Promise.all(selected.map((scenario) => apiPost("/api/draft/evaluate", buildDraftPayload(scenario))));
+    if (request !== compareRequest) return;
+    panel.innerHTML = renderBranchComparison(selected[0], selected[1], evalA, evalB);
+  } catch (error) {
+    if (request !== compareRequest) return;
+    panel.innerHTML = `<div class="branch-compare-error">Unable to compare branches: ${escapeHtml(error.message || "evaluation failed")}</div>`;
+  }
 }
 
 function createScenarioId() {
@@ -516,8 +610,127 @@ async function loadSavedScenario(id) {
 function deleteSavedScenario(id) {
   const scenarios = readSavedScenarios().filter((scenario) => scenario.id !== id);
   if (!writeSavedScenarios(scenarios)) return;
+  state.comparedScenarioIds = state.comparedScenarioIds.filter((scenarioId) => scenarioId !== id);
   renderSavedScenarios();
   setPlaybookStatus("Scenario deleted from this browser.");
+}
+
+function toggleComparedScenario(id) {
+  if (state.comparedScenarioIds.includes(id)) {
+    state.comparedScenarioIds = state.comparedScenarioIds.filter((scenarioId) => scenarioId !== id);
+  } else {
+    if (state.comparedScenarioIds.length >= 2) state.comparedScenarioIds.shift();
+    state.comparedScenarioIds.push(id);
+  }
+  renderSavedScenarios();
+}
+
+async function seedDemoBranches() {
+  const button = document.getElementById("seedBranchesBtn");
+  if (button.disabled) return;
+  const request = ++compareRequest;
+  button.disabled = true;
+  button.textContent = "Loading Branches…";
+  setPlaybookStatus("Loading the C9 Game 4 audit and generating two legal branches…");
+  try {
+    let seriesId = "3000378";
+    let auditData = null;
+    let gameIndex = -1;
+    try {
+      auditData = await apiGet(`/api/series/${seriesId}/audit`);
+      gameIndex = auditData.games.findIndex((game) => Number(game.game_number) === 4);
+    } catch (error) {
+      auditData = null;
+    }
+    if (!auditData || gameIndex < 0) {
+      const fallback = (state.bootstrap?.featured_series || []).find((series) =>
+        String(series.series_id) !== seriesId && Number(series.games_count) >= 4
+      );
+      if (!fallback) throw new Error("No featured series with at least four games is available.");
+      seriesId = String(fallback.series_id);
+      auditData = await apiGet(`/api/series/${encodeURIComponent(seriesId)}/audit`);
+      gameIndex = auditData.games.findIndex((game) => Number(game.game_number) === 4);
+    }
+    if (gameIndex < 0) throw new Error("The selected series has no Game 4 audit.");
+    const snapshot = buildAuditForkSnapshot(auditData, gameIndex, 13);
+    if (!snapshot) throw new Error("The Game 4 audit could not be converted into a draft branch.");
+    const payload = buildDraftPayload(snapshot);
+    const evaluation = await apiPost("/api/draft/evaluate", payload);
+    if (request !== compareRequest) return;
+    const turn = evaluation.current_turn;
+    const unavailable = new Set([
+      ...payload.fearless_locked,
+      ...payload.blue_bans,
+      ...payload.red_bans,
+      ...payload.blue_picks.map((pick) => pick.champion),
+      ...payload.red_picks.map((pick) => pick.champion),
+    ]);
+    const recommendations = (evaluation.recommendations || []).filter((rec) =>
+      rec.champion && !unavailable.has(rec.champion)
+    );
+    const alternatives = [];
+    for (const rec of recommendations) {
+      if (!alternatives.some((item) => item.champion === rec.champion)) alternatives.push(rec);
+      if (alternatives.length === 2) break;
+    }
+    if (!turn || alternatives.length < 2) throw new Error("The audit state has fewer than two legal recommendations to compare.");
+    const savedAt = new Date().toISOString();
+    const branchSpecs = [
+      { id: "demo-branch-a", name: "Branch A — Pinch Bot Pool", notes: "Demo branch: follow the top legal Game 4 recommendation, then prioritize top recommendations through the remaining bans and picks." },
+      { id: "demo-branch-b", name: "Branch B — Deny Support Synergy", notes: "Demo branch: open with the second legal alternative and favor second-choice picks to explore a contrasting denial line." },
+    ];
+    const branches = await Promise.all(branchSpecs.map(async (spec, index) => {
+      const branchSnapshot = { ...cloneDraftData(snapshot), history: cloneDraftData(snapshot.history) };
+      let branchEval = evaluation;
+      while (branchSnapshot.history.length < 20) {
+        const branchTurn = branchEval.current_turn;
+        if (!branchTurn) throw new Error("A generated branch ended before the draft was complete.");
+        const used = new Set([
+          ...getAllFearlessLocked(branchSnapshot.gameNumber, branchSnapshot.seriesLockedByGame),
+          ...getCurrentDraftCollections(branchSnapshot.history).blueBans,
+          ...getCurrentDraftCollections(branchSnapshot.history).redBans,
+          ...getCurrentDraftCollections(branchSnapshot.history).bluePicks.map((pick) => pick.champion),
+          ...getCurrentDraftCollections(branchSnapshot.history).redPicks.map((pick) => pick.champion),
+        ]);
+        const legal = (branchEval.recommendations || []).filter((rec) => rec.champion && !used.has(rec.champion));
+        const preference = branchTurn.action === "pick" || branchSnapshot.history.length === 12 ? index : 0;
+        const rec = legal[preference] || legal[0];
+        if (!rec) throw new Error("No legal recommendation remains while generating a demo branch.");
+        branchSnapshot.history.push({
+          step: branchTurn.step,
+          side: branchTurn.side,
+          action: branchTurn.action,
+          champion: rec.champion,
+          role: branchTurn.action === "pick" ? rec.target_role || "" : "",
+        });
+        if (branchSnapshot.history.length < 20) {
+          branchEval = await apiPost("/api/draft/evaluate", buildDraftPayload(branchSnapshot));
+          if (request !== compareRequest) return null;
+        }
+      }
+      const scenario = normalizeScenario({
+        ...branchSnapshot,
+        ...spec,
+        savedAt,
+        history: branchSnapshot.history,
+      });
+      if (!scenario) throw new Error("A generated branch failed draft validation.");
+      return scenario;
+    }));
+    if (request !== compareRequest) return;
+    if (branches.some((branch) => !branch)) return;
+    const generatedIds = new Set(branchSpecs.map((spec) => spec.id));
+    const existing = readSavedScenarios().filter((scenario) => !generatedIds.has(scenario.id));
+    if (!writeSavedScenarios([...branches, ...existing])) return;
+    state.comparedScenarioIds = branches.map((branch) => branch.id);
+    renderSavedScenarios();
+    setPlaybookStatus(`Generated and selected two Game 4 branches from Series ${seriesId}.`);
+  } catch (error) {
+    if (request === compareRequest) setPlaybookStatus(`Unable to generate demo branches: ${error.message || "audit unavailable"}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Compare Demo Branches";
+  }
 }
 
 function exportSavedScenarios() {
@@ -1876,39 +2089,56 @@ function renderAuditSelectedGame() {
   });
 }
 
+function buildAuditForkSnapshot(d, gameIndex, targetStep) {
+  if (!d?.games?.[gameIndex]) return null;
+  const game = d.games[gameIndex];
+  if (!Array.isArray(game.timeline)) return null;
+  const firstStep = game.timeline.find((step) => Number(step.step) === 1);
+  const seriesLockedByGame = {};
+  for (let index = 0; index < gameIndex; index++) {
+    const previousGame = d.games[index];
+    seriesLockedByGame[previousGame.game_number] = previousGame.timeline
+      .filter((step) => step.type === "pick" && step.champion)
+      .map((step) => step.champion);
+  }
+  const history = game.timeline
+    .filter((step) => step.step >= 1 && step.step < targetStep)
+    .map((step) => ({
+      step: step.step,
+      side: step.side,
+      action: step.type,
+      champion: step.champion,
+      role: step.role || "",
+    }));
+  return {
+    blueTeamId: game.blue_team_id,
+    redTeamId: game.red_team_id,
+    gameNumber: game.game_number,
+    firstPickSide: firstStep?.side === "red" ? "red" : "blue",
+    seriesLockedByGame,
+    history,
+  };
+}
+
 async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = state.auditGameIdx) {
   if (!d) return;
   cancelDraftAutomation();
   aiTurnPaused = false;
   state.aiCoachLog = [];
   state.lastEval = null;
-  const g = d.games[gameIndex];
-  const firstStep = g.timeline.find((step) => step.step === 1);
-
+  const snapshot = buildAuditForkSnapshot(d, gameIndex, targetStep);
+  if (!snapshot) return;
   // Configure War Room with exact matchup, prior Fearless lockouts, and steps 1..(targetStep-1)
-  state.blueTeamId = g.blue_team_id;
-  state.redTeamId = g.red_team_id;
-  state.firstPickSide = firstStep?.side === "red" ? "red" : "blue";
+  state.blueTeamId = snapshot.blueTeamId;
+  state.redTeamId = snapshot.redTeamId;
+  state.firstPickSide = snapshot.firstPickSide;
   document.getElementById("blueTeamSelect").value = state.blueTeamId;
   document.getElementById("redTeamSelect").value = state.redTeamId;
 
-  state.seriesLockedByGame = {};
-  for (let i = 0; i < gameIndex; i++) {
-    const prevG = d.games[i];
-    state.seriesLockedByGame[prevG.game_number] = prevG.timeline
-      .filter((t) => t.type === "pick" && t.champion)
-      .map((t) => t.champion);
-  }
-  state.gameNumber = g.game_number;
-  state.history = g.timeline
-    .filter((t) => t.step >= 1 && t.step < targetStep)
-    .map((t) => ({
-      step: t.step,
-      side: t.side,
-      action: t.type,
-      champion: t.champion,
-      role: t.role || "",
-    }));
+  state.seriesLockedByGame = cloneDraftData(snapshot.seriesLockedByGame);
+  state.gameNumber = snapshot.gameNumber;
+  state.history = cloneDraftData(snapshot.history);
+  updateFirstPickControls();
   resetDraftRenderBaseline();
 
   // Switch active tab to Fearless War Room
@@ -2239,6 +2469,7 @@ async function init() {
 
   // Draft Playbook
   document.getElementById("saveScenarioBtn").addEventListener("click", saveCurrentScenario);
+  document.getElementById("seedBranchesBtn").addEventListener("click", seedDemoBranches);
   document.getElementById("exportScenariosBtn").addEventListener("click", exportSavedScenarios);
   const importInput = document.getElementById("importScenariosInput");
   document.getElementById("importScenariosBtn").addEventListener("click", () => importInput.click());
@@ -2249,8 +2480,14 @@ async function init() {
   document.getElementById("savedScenariosList").addEventListener("click", async (event) => {
     const button = event.target.closest("[data-scenario-action]");
     if (!button) return;
+    if (button.dataset.scenarioAction === "compare") toggleComparedScenario(button.dataset.scenarioId);
     if (button.dataset.scenarioAction === "load") await loadSavedScenario(button.dataset.scenarioId);
     if (button.dataset.scenarioAction === "delete") deleteSavedScenario(button.dataset.scenarioId);
+  });
+  document.getElementById("branchComparePanel").addEventListener("click", (event) => {
+    if (!event.target.closest("[data-branch-compare-clear]")) return;
+    state.comparedScenarioIds = [];
+    renderSavedScenarios();
   });
 
   // Champion search & role filters

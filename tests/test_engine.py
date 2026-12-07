@@ -826,3 +826,25 @@ def test_cloud_bootstrap_confines_feed_paths_and_rejects_partial_downloads(monke
     with pytest.raises(RuntimeError, match="No series feeds"):
         cloud_bootstrap.build_ephemeral_demo()
     assert not build_dir.exists()
+
+
+def test_research_notebook_structure_and_syntax():
+    import json
+    import pathlib
+
+    nb_path = pathlib.Path(__file__).resolve().parent.parent / "notebooks" / "fearless_macro_research.ipynb"
+    assert nb_path.exists()
+    raw = nb_path.read_text(encoding="utf-8")
+    assert ".zst" not in raw
+    assert "c9-stl-2026" not in raw
+    nb = json.loads(raw)
+    assert nb.get("nbformat") == 4
+    cells = nb.get("cells") or []
+    md_cells = [c for c in cells if c.get("cell_type") == "markdown"]
+    code_cells = [c for c in cells if c.get("cell_type") == "code"]
+    assert len(md_cells) >= 4
+    assert len(code_cells) >= 4
+    for idx, cell in enumerate(code_cells, 1):
+        src = "".join(cell.get("source") or [])
+        assert src.strip()
+        compile(src, f"fearless_macro_research.ipynb#cell-{idx}", "exec")
