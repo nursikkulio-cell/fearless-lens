@@ -5,9 +5,10 @@ import hashlib
 import hmac
 import os
 import pathlib
-from typing import Any
+import threading
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi import FastAPI, Form, HTTPException, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -36,14 +37,21 @@ def _judge_token(code: str) -> str:
     return hashlib.sha256(f"fearless-lens::{code}".encode("utf-8")).hexdigest()
 
 
+def _render_deployment() -> bool:
+    return bool(os.environ.get("RENDER_EXTERNAL_URL")) or os.environ.get("RENDER", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _is_authorized(request: Request) -> bool:
     code = os.environ.get("FEARLESS_JUDGE_CODE", "").strip()
     if not code:
-        return True
+        return not _render_deployment()
     expected = _judge_token(code)
     cookie_val = request.cookies.get(JUDGE_COOKIE, "")
     header_val = request.headers.get("x-judge-code", "")
-    return hmac.compare_digest(cookie_val, expected) or hmac.compare_digest(header_val, code)
+    cookie_matches = len(cookie_val) == len(expected) and hmac.compare_digest(
+        cookie_val.encode("utf-8"), expected.encode("ascii")
+    )
+    return cookie_matches or hmac.compare_digest(_judge_token(header_val), expected)
 
 
 JUDGE_GATE_HTML = """<!DOCTYPE html>
@@ -82,24 +90,42 @@ JUDGE_GATE_HTML = """<!DOCTYPE html>
 @app.middleware("http")
 async def judge_gate_middleware(request: Request, call_next):
     path = request.url.path
-    if path in ("/api/health", "/judge-login") or _is_authorized(request):
+    judge_code = os.environ.get("FEARLESS_JUDGE_CODE", "").strip()
+    if not judge_code and _render_deployment():
+        detail = "Judge access is not configured for this deployment."
+        if path.startswith("/api/"):
+            response = JSONResponse({"detail": detail}, status_code=503)
+        else:
+            response = HTMLResponse(detail, status_code=503)
+    elif path in ("/api/health", "/judge-login") or _is_authorized(request):
         response = await call_next(request)
     elif path.startswith("/api/"):
         response = JSONResponse(status_code=401, content={"detail": "Judge access code required"})
     else:
         response = HTMLResponse(JUDGE_GATE_HTML.replace("{error_html}", ""), status_code=200)
-    if path == "/" or path.startswith("/static/"):
+    if judge_code or path == "/judge-login" or response.status_code == 503:
+        response.headers["Cache-Control"] = "private, no-store"
+    elif path == "/" or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
 
 @app.post("/judge-login")
-def judge_login(code: str = Form(...)):
+def judge_login(request: Request, code: str = Form(..., min_length=1, max_length=128)):
     expected_code = os.environ.get("FEARLESS_JUDGE_CODE", "").strip()
-    if not expected_code or hmac.compare_digest(code.strip(), expected_code):
+    if not expected_code or hmac.compare_digest(_judge_token(code.strip()), _judge_token(expected_code)):
         resp = RedirectResponse(url="/", status_code=303)
         if expected_code:
-            resp.set_cookie(JUDGE_COOKIE, _judge_token(expected_code), httponly=True, samesite="lax", max_age=86400 * 30)
+            forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+            secure = request.url.scheme == "https" or forwarded_proto == "https"
+            resp.set_cookie(
+                JUDGE_COOKIE,
+                _judge_token(expected_code),
+                httponly=True,
+                secure=secure,
+                samesite="lax",
+                max_age=86400 * 30,
+            )
         return resp
     return HTMLResponse(
         JUDGE_GATE_HTML.replace("{error_html}", '<div class="err">Invalid access code. Please check the Devpost test credentials.</div>'),
@@ -107,32 +133,35 @@ def judge_login(code: str = Form(...)):
     )
 
 _ENGINE: ScoutingEngine | None = None
+_ENGINE_LOCK = threading.Lock()
 
 
 def get_engine() -> ScoutingEngine:
     global _ENGINE
     if _ENGINE is None:
-        _ENGINE = load_engine()
+        with _ENGINE_LOCK:
+            if _ENGINE is None:
+                _ENGINE = load_engine()
     return _ENGINE
 
 
 class PickEntry(BaseModel):
-    role: str = ""
-    champion: str
-    player_id: str = ""
-    player_name: str = ""
+    role: str = Field(default="", pattern=r"^(TOP|JGL|MID|BOT|SUP)?$")
+    champion: str = Field(min_length=1, max_length=80)
+    player_id: str = Field(default="", max_length=100)
+    player_name: str = Field(default="", max_length=100)
 
 
 class DraftEvalRequest(BaseModel):
-    blue_team_id: str
-    red_team_id: str
+    blue_team_id: str = Field(min_length=1, max_length=64)
+    red_team_id: str = Field(min_length=1, max_length=64)
     first_pick_side: str = Field(default="blue", pattern="^(blue|red)$")
     game_number: int = Field(default=1, ge=1, le=5)
-    fearless_locked: list[str] = Field(default_factory=list)
-    blue_bans: list[str] = Field(default_factory=list)
-    red_bans: list[str] = Field(default_factory=list)
-    blue_picks: list[PickEntry] = Field(default_factory=list)
-    red_picks: list[PickEntry] = Field(default_factory=list)
+    fearless_locked: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=40)
+    blue_bans: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=5)
+    red_bans: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=5)
+    blue_picks: list[PickEntry] = Field(default_factory=list, max_length=5)
+    red_picks: list[PickEntry] = Field(default_factory=list, max_length=5)
     step_index: int = Field(default=0, ge=0, le=20)
 
 
@@ -165,7 +194,7 @@ def bootstrap() -> dict[str, Any]:
 
 
 @app.get("/api/champion/{name}/profile")
-def champion_profile(name: str) -> dict[str, Any]:
+def champion_profile(name: str = Path(..., min_length=1, max_length=80)) -> dict[str, Any]:
     try:
         return get_engine().get_champion_profile(name)
     except KeyError as e:
@@ -174,7 +203,7 @@ def champion_profile(name: str) -> dict[str, Any]:
 
 @app.get("/api/team/{team_id}/dossier")
 def team_dossier(
-    team_id: str,
+    team_id: str = Path(..., min_length=1, max_length=64),
     season: str = Query(default="all", pattern="^(all|2025|2026)$"),
     side: str = Query(default="all", pattern="^(all|blue|red)$"),
     last_n: int = Query(default=0, ge=0, le=200),
@@ -190,6 +219,19 @@ def team_dossier(
 @app.post("/api/draft/evaluate")
 def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
     eng = get_engine()
+    if req.blue_team_id == req.red_team_id:
+        raise HTTPException(status_code=422, detail="Blue and Red teams must be different")
+    unknown_teams = {req.blue_team_id, req.red_team_id} - eng.teams.keys()
+    if unknown_teams:
+        raise HTTPException(status_code=404, detail=f"Unknown team: {sorted(unknown_teams)[0]}")
+    current_picks = req.blue_picks + req.red_picks
+    current_champions = req.blue_bans + req.red_bans + [pick.champion for pick in current_picks]
+    if len(current_champions) != len(set(current_champions)):
+        raise HTTPException(status_code=422, detail="A champion may only appear once in the current draft")
+    if not set(current_champions + req.fearless_locked).issubset(eng.champions):
+        raise HTTPException(status_code=422, detail="Draft contains an unknown champion")
+    if {pick.champion for pick in current_picks} & set(req.fearless_locked):
+        raise HTTPException(status_code=422, detail="A Fearless-locked champion cannot be picked")
     return eng.evaluate_draft_state(
         blue_team_id=req.blue_team_id,
         red_team_id=req.red_team_id,
@@ -197,15 +239,20 @@ def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
         fearless_locked=req.fearless_locked,
         blue_bans=req.blue_bans,
         red_bans=req.red_bans,
-        blue_picks=[p.model_dump() for p in req.blue_picks],
-        red_picks=[p.model_dump() for p in req.red_picks],
+        blue_picks=[{"champion": p.champion, "role": p.role} for p in req.blue_picks],
+        red_picks=[{"champion": p.champion, "role": p.role} for p in req.red_picks],
         step_index=req.step_index,
         first_pick_side=req.first_pick_side,
     )
 
 
 @app.get("/api/matchup/how-to-win")
-def how_to_win(our_team_id: str, opp_team_id: str) -> dict[str, Any]:
+def how_to_win(
+    our_team_id: str = Query(..., min_length=1, max_length=64),
+    opp_team_id: str = Query(..., min_length=1, max_length=64),
+) -> dict[str, Any]:
+    if our_team_id == opp_team_id:
+        raise HTTPException(status_code=422, detail="Teams must be different")
     eng = get_engine()
     try:
         return eng.generate_how_to_win(our_team_id, opp_team_id)
@@ -214,7 +261,7 @@ def how_to_win(our_team_id: str, opp_team_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/series/{series_id}")
-def series_replay(series_id: str) -> dict[str, Any]:
+def series_replay(series_id: str = Path(..., min_length=1, max_length=100)) -> dict[str, Any]:
     eng = get_engine()
     try:
         return eng.get_series_replay(series_id)
@@ -223,7 +270,7 @@ def series_replay(series_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/series/{series_id}/audit")
-def series_audit(series_id: str) -> dict[str, Any]:
+def series_audit(series_id: str = Path(..., min_length=1, max_length=100)) -> dict[str, Any]:
     eng = get_engine()
     try:
         return eng.get_series_audit(series_id)

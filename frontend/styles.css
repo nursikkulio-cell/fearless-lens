@@ -376,6 +376,7 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 }
 .champ-tile {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  color: inherit; font: inherit;
   padding: 5px 4px; text-align: center; cursor: pointer; transition: 0.12s;
   display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative;
 }
@@ -723,4 +724,69 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+:where(button, select, input, textarea, [role="button"], [role="tab"], [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#auditStepsTableWrap { max-width: 100%; overflow-x: auto; }
+#auditStepsTableWrap .metric-table { min-width: 880px; }
+#auditSeriesSelect { min-width: min(340px, 100%); max-width: 100%; }
+
+@media (max-width: 600px) {
+  .app-shell { padding: 8px 9px 24px; }
+  .topbar { padding: 10px; gap: 10px; }
+  .matchup-controls { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); align-items: end; }
+  .team-picker { min-width: 0; }
+  .team-picker select { width: 100%; min-width: 0; max-width: 100%; }
+  .nav-tabs { width: 100%; }
+  .nav-tab { flex: 1 1 auto; padding: 7px 8px; }
+  .toolbar-card, .toolbar-left, .toolbar-right { min-width: 0; }
+  .toolbar-left, .toolbar-right { width: 100%; }
+  .toolbar-card select { max-width: 100%; min-width: 0; }
+  .replay-box { min-width: 0; width: 100%; }
+  .replay-box select { flex: 1; width: 0; }
+  #auditSeriesMeta { white-space: normal; }
+  .scout-split, .map-body, .brief-content, .methodology-grid, .tendencies-grid { grid-template-columns: minmax(0, 1fr); }
+  .map-card .panel-head, .map-toggles { flex-wrap: wrap; }
+  .methodology-grid .card, .brief-content .card { min-width: 0; overflow-x: auto; }
+  .winbar-header { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .winbar-side { min-width: 0; white-space: normal; flex-wrap: wrap; font-size: 12px; }
+  .winbar-side.blue { grid-column: 1; grid-row: 1; }
+  .winbar-side.red { grid-column: 2; grid-row: 1; }
+  .winbar-side.red .big-pct { order: 0; }
+  .winbar-center { grid-column: 1 / -1; grid-row: 2; }
+  .big-pct { font-size: 18px; }
+  .turn-pill { white-space: normal; }
+  .mirror-row { grid-template-columns: 38px minmax(0, 1fr) 72px minmax(0, 1fr) 38px; gap: 4px; font-size: 10px; }
+  .mirror-lbl, .mirror-val { font-size: 9px; }
+  .profile-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-row { flex-wrap: wrap; }
+}
+
+@media print {
+  @page { margin: 12mm; }
+  body { min-height: 0; background: #fff !important; color: #111 !important; }
+  .app-shell { max-width: none; margin: 0; padding: 0; }
+  .topbar, .tab-panel:not(#tab-brief), #printBriefBtn, #championProfileDialog { display: none !important; }
+  #tab-brief, #tab-brief.tab-panel { display: block !important; color: #111 !important; animation: none !important; }
+  #tab-brief .toolbar-card { display: block; padding: 0 0 10px; margin: 0 0 12px; background: #fff !important; border: 0; border-bottom: 2px solid #444; box-shadow: none; }
+  #briefHeadline { color: #111 !important; }
+  #briefContent { display: block; color: #111 !important; }
+  #briefContent .card, #briefContent .wc-card, #briefContent .kpi-card {
+    color: #111 !important; background: #fff !important; border: 1px solid #aaa !important;
+    box-shadow: none !important; break-inside: avoid; page-break-inside: avoid;
+  }
+  #briefContent h1, #briefContent h2, #briefContent h3, #briefContent h4,
+  #briefContent p, #briefContent li, #briefContent span, #briefContent strong,
+  #briefContent td, #briefContent th, #briefContent .muted, #briefContent .kpi-val,
+  #briefContent .mirror-val, #briefContent .wc-badge { color: #111 !important; }
+  #briefContent .mono-chip { color: #222 !important; background: #f2f2f2 !important; border-color: #bbb !important; }
+  #briefContent .mirror-track, #briefContent .bar-bg { background: #ddd !important; }
+  #briefContent table { width: 100%; border-collapse: collapse; }
+  #briefContent .card { overflow: visible; }
+  #briefContent .champion-link, #briefContent .kpi-label, #briefContent .kpi-sub { color: #333; }
+  #briefContent th, #briefContent td { border-color: #bbb !important; }
+  #briefContent * { text-shadow: none !important; }
 }

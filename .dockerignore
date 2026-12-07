@@ -1,0 +1,17 @@
+.git/
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+data/
+stl-hackathon-2026-grid-starter/
+grid_data/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.sqlite3
+*.duckdb

@@ -1,11 +1,15 @@
 """Unit & integration tests for FearlessLens analytics and Fearless Draft engine."""
 from __future__ import annotations
 
+import concurrent.futures
 import math
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
+import backend.app as app_module
+import backend.cloud_bootstrap as cloud_bootstrap
 from backend.app import app
 from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, get_draft_sequence, load_engine
 from backend.ml_model import ChronologicalTracker, DraftPredictor, FEATURE_NAMES, _bayes_rate
@@ -417,10 +421,164 @@ def test_judge_access_gate(monkeypatch):
     monkeypatch.setenv("FEARLESS_JUDGE_CODE", "test-secret-code")
     c = TestClient(app)
     assert c.get("/api/health").status_code == 200
+    assert set(c.get("/api/health").json()) == {"status"}
     assert c.get("/api/bootstrap").status_code == 401
-    assert "Judge Preview" in c.get("/").text
+    gate_page = c.get("/")
+    assert "Judge Preview" in gate_page.text
+    assert gate_page.headers["cache-control"] == "private, no-store"
+    assert c.get("/api/bootstrap").headers["cache-control"] == "private, no-store"
     bad = c.post("/judge-login", data={"code": "wrong"}, follow_redirects=False)
     assert bad.status_code == 401
     ok = c.post("/judge-login", data={"code": "test-secret-code"}, follow_redirects=False)
     assert ok.status_code == 303
-    assert c.get("/api/bootstrap").status_code == 200
+    assert ok.headers["location"] == "/"
+    authorized = c.get("/api/bootstrap")
+    assert authorized.status_code == 200
+    assert authorized.headers["cache-control"] == "private, no-store"
+
+
+def test_judge_gate_secure_cookie_and_hosted_fail_closed(monkeypatch):
+    monkeypatch.setenv("FEARLESS_JUDGE_CODE", "test-secret-code")
+    client = TestClient(app)
+    login = client.post(
+        "/judge-login",
+        data={"code": "test-secret-code"},
+        headers={"x-forwarded-proto": "https"},
+        follow_redirects=False,
+    )
+    assert login.status_code == 303
+    assert "secure" in login.headers["set-cookie"].lower()
+    assert "httponly" in login.headers["set-cookie"].lower()
+    assert "samesite=lax" in login.headers["set-cookie"].lower()
+    direct_login = TestClient(app, base_url="https://testserver").post(
+        "/judge-login?next=https://example.invalid", data={"code": "test-secret-code"}, follow_redirects=False,
+    )
+    assert direct_login.headers["location"] == "/"
+    assert "secure" in direct_login.headers["set-cookie"].lower()
+    assert client.get("/api/bootstrap", headers={"x-judge-code": "test-secret-code"}).status_code == 200
+    assert client.post("/judge-login", data={"code": "código erróneo"}).status_code == 401
+    assert client.post("/judge-login", data={"code": "x" * 129}).status_code == 422
+
+    monkeypatch.delenv("FEARLESS_JUDGE_CODE", raising=False)
+    monkeypatch.setenv("RENDER", "true")
+    assert client.get("/api/bootstrap").status_code == 503
+    assert client.get("/api/health").status_code == 503
+    assert client.get("/").status_code == 503
+    assert client.post("/judge-login", data={"code": "anything"}).status_code == 503
+
+
+def test_draft_evaluation_validates_teams_bounds_and_duplicate_champions(client, engine):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    base = {
+        "blue_team_id": "47351",
+        "red_team_id": opponent_id,
+        "blue_bans": [],
+        "red_bans": [],
+        "blue_picks": [],
+        "red_picks": [],
+        "step_index": 0,
+    }
+    assert client.post("/api/draft/evaluate", json={**base, "red_team_id": "unknown-team"}).status_code == 404
+    assert client.post("/api/draft/evaluate", json={**base, "red_team_id": "47351"}).status_code == 422
+    assert client.post("/api/draft/evaluate", json={**base, "blue_bans": ["Azir"], "red_picks": [{"champion": "Azir"}]}).status_code == 422
+    assert client.post("/api/draft/evaluate", json={**base, "blue_bans": ["Azir"] * 6}).status_code == 422
+    assert client.post("/api/draft/evaluate", json={**base, "blue_team_id": "x" * 65}).status_code == 422
+    for invalid in ({"blue_picks": [{"champion": "NotACatalogChampion"}]},
+                    {"red_picks": [{"champion": "Vi", "role": "invalid"}]},
+                    {"blue_picks": [{"champion": "Vi"}], "fearless_locked": ["Vi"]},
+                    {"fearless_locked": ["Azir"] * 41}):
+        assert client.post("/api/draft/evaluate", json={**base, **invalid}).status_code == 422
+    assert client.get("/api/matchup/how-to-win?our_team_id=47351&opp_team_id=47351").status_code == 422
+    for path in ("/api/team/missing/dossier", "/api/matchup/how-to-win?our_team_id=47351&opp_team_id=missing",
+                 "/api/series/missing", "/api/series/missing/audit"):
+        assert client.get(path).status_code == 404
+
+
+def test_draft_evaluation_does_not_trust_client_roster_identity(client, engine):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    response = client.post("/api/draft/evaluate", json={
+        "blue_team_id": "47351",
+        "red_team_id": opponent_id,
+        "blue_picks": [{"champion": "Azir", "role": "MID", "player_id": "not-on-roster", "player_name": "Wrong player"}],
+        "red_picks": [],
+        "step_index": 7,
+    })
+    assert response.status_code == 200
+    pick = response.json()["blue_picks"][0]
+    assert pick["player_id"] == engine.team_rosters["47351"]["MID"]["player_id"]
+    assert pick["player_name"] == engine.team_rosters["47351"]["MID"]["player_name"]
+
+
+def test_empty_patch_filter_is_zero_safe(client):
+    response = client.get("/api/team/47351/dossier?season=2026&patch=99.99")
+    assert response.status_code == 200
+    dossier = response.json()
+    assert dossier["sample_size"] == 0
+    assert dossier["summary"]["win_rate"] == 0
+    assert dossier["summary"]["fearless_game_splits"]["G3+"] == {"games": 0, "wins": 0, "win_rate": 0}
+
+
+def test_engine_cold_start_loads_only_once(monkeypatch):
+    calls = 0
+
+    def fake_load_engine():
+        nonlocal calls
+        calls += 1
+        time.sleep(0.02)
+        return object()
+
+    monkeypatch.setattr(app_module, "load_engine", fake_load_engine)
+    monkeypatch.setattr(app_module, "_ENGINE", None)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        engines = list(executor.map(lambda _: app_module.get_engine(), range(8)))
+    assert calls == 1
+    assert all(engine is engines[0] for engine in engines)
+
+
+def test_cloud_bootstrap_confines_feed_paths_and_rejects_partial_downloads(monkeypatch, tmp_path):
+    root = tmp_path / "build"
+    root.mkdir()
+    assert cloud_bootstrap._safe_feed_path(root, "meta/teams.csv") == root / "meta" / "teams.csv"
+    for path in ("../escape.zst", "..\\escape.zst", "C:/outside.zst"):
+        with pytest.raises(ValueError):
+            cloud_bootstrap._safe_feed_path(root, path)
+
+    build_dir = tmp_path / "partial-build"
+    monkeypatch.setattr(cloud_bootstrap.tempfile, "mkdtemp", lambda **_: str(build_dir))
+
+    def fake_fetch(args):
+        rel, destination = args
+        if rel == "lol/series.csv":
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text("file\nlol/series/missing.jsonl.zst\n", encoding="utf-8")
+            return rel, True
+        if rel == "lol/series/missing.jsonl.zst":
+            return rel, False
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("metadata", encoding="utf-8")
+        return rel, True
+
+    etl_called = False
+
+    def unexpected_etl(**_):
+        nonlocal etl_called
+        etl_called = True
+        raise AssertionError("ETL must not run with an incomplete feed set")
+
+    monkeypatch.setattr(cloud_bootstrap, "_fetch_file", fake_fetch)
+    monkeypatch.setattr(cloud_bootstrap, "run_etl", unexpected_etl)
+    with pytest.raises(RuntimeError, match="incomplete"):
+        cloud_bootstrap.build_ephemeral_demo()
+    assert not etl_called
+    assert not build_dir.exists()
+
+    def empty_manifest(args):
+        rel, destination = args
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("file\n", encoding="utf-8")
+        return rel, True
+
+    monkeypatch.setattr(cloud_bootstrap, "_fetch_file", empty_manifest)
+    with pytest.raises(RuntimeError, match="No series feeds"):
+        cloud_bootstrap.build_ephemeral_demo()
+    assert not build_dir.exists()

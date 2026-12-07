@@ -132,6 +132,19 @@ With our backend and ML model locked in (`65.9%` out-of-sample accuracy, `17/17`
 
 ---
 
+### Case Study #8: Multi-Model Red-Team Security, Accessibility & Reliability Audit (`GPT-6.2 Sol` → `GPT-6.2 Astra Extra High`)
+
+Because **JetBrains Air** lets engineers switch frontier models seamlessly inside one PyCharm workspace, I ran a final independent **Red-Team Audit** using **GPT-6.2 Astra Extra High** to review everything built by **GPT-6.2 Sol** across `backend/`, `frontend/`, `Dockerfile`, `render.yaml`, and `tests/`.
+
+The second model surfaced **5 High** and **7 Medium** real production blind spots (full written audit in [docs/submission-audit.md](docs/submission-audit.md)) and applied surgical fixes backed by **6 new regression tests (`23/23 pytest` passing)**:
+- **Credential & Hosted Fail-Closed Hardening:** Removed the hardcoded judge code from public `render.yaml` (`sync: false` dashboard secret), added Render detection that fails **closed** with HTTP `503` if hosted auth is unconfigured, marked auth cookies `Secure` behind Render TLS (`X-Forwarded-Proto`) with `Cache-Control: private, no-store`, and added `.dockerignore` excluding `data/` and `.git/`.
+- **Supply-Chain & Concurrency Hardening:** Confined all feed download paths inside `backend/cloud_bootstrap.py` against path traversal, failed fast on partial feed downloads, added a double-checked thread lock around `get_engine()` cold starts, and ignored untrusted client-supplied `player_id`/`player_name` fields in `/api/draft/evaluate`.
+- **Frontend XSS, Print & Accessibility Polish:** Escaped every remaining dynamic `innerHTML` sink, replaced inline `onerror` attribute interpolation with `textContent`, serialized rapid draft clicks against races, added clean `@media print` rules for the Coach Brief, and implemented WAI-ARIA `tablist`/`tabpanel` keyboard navigation (`Arrow`/`Home`/`End` + `Escape`).
+
+![Independent Red-Team Audit running on GPT-6.2 Astra Extra High inside PyCharm 2026.3 JetBrains Air](docs/images/astra_redteam_audit.jpg)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -143,5 +156,6 @@ With our backend and ML model locked in (`65.9%` out-of-sample accuracy, `17/17`
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 17 automated backend/API/ML/anti-leakage/flex-swap/2026-first-selection regression tests verified inside PyCharm & Junie.
+- `tests/test_engine.py` — 23 automated backend/API/ML/security/concurrency/2026-first-selection regression tests verified inside PyCharm & JetBrains Air.
+- `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

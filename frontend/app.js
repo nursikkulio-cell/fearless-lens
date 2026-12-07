@@ -47,7 +47,7 @@ function renderAvatarHtml(name, cls = "champ-avatar") {
   if (!name) return `<div class="${cls}">—</div>`;
   const url = champImgUrl(name);
   const ini = champInitials(name);
-  return `<div class="${cls}"><img src="${url}" alt="${name}" onerror="var p=this.parentElement;this.remove();if(p)p.textContent='${ini}';" /></div>`;
+  return `<div class="${cls}"><img src="${url}" alt="${escapeHtml(name)}" data-fallback="${escapeHtml(ini)}" /></div>`;
 }
 
 const state = {
@@ -80,6 +80,7 @@ let scoutRequest = 0;
 let auditRequest = 0;
 let draftEvalRequest = 0;
 let briefRequest = 0;
+let draftActionPending = false;
 let lastBlueWinPct = null;
 let lastDraftRender = null;
 const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
@@ -103,6 +104,20 @@ async function apiGet(path) {
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+function safePercent(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0;
+}
+
+document.addEventListener("error", (event) => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.dataset.fallback) return;
+  const fallback = image.dataset.fallback;
+  const parent = image.parentElement;
+  image.remove();
+  if (parent) parent.textContent = fallback;
+}, true);
 
 function championLink(name) {
   return `<button type="button" class="champion-link" data-profile-champion="${escapeHtml(name)}">${escapeHtml(name)}</button>`;
@@ -241,13 +256,14 @@ function normalizeScenario(value) {
   const firstPickSide = value.firstPickSide == null ? inferredFirstPick : value.firstPickSide;
   if (!["blue", "red"].includes(firstPickSide)) return null;
   if (!teams.has(String(value.blueTeamId)) || !teams.has(String(value.redTeamId))) return null;
+  if (String(value.blueTeamId) === String(value.redTeamId)) return null;
   if (!Number.isInteger(value.gameNumber) || value.gameNumber < 1 || value.gameNumber > 5) return null;
   const savedAt = new Date(value.savedAt);
   if (!Number.isFinite(savedAt.getTime())) return null;
   if (!value.seriesLockedByGame || typeof value.seriesLockedByGame !== "object" || Array.isArray(value.seriesLockedByGame)) return null;
   const seriesLockedByGame = {};
   for (const [game, locked] of Object.entries(value.seriesLockedByGame)) {
-    if (!/^[1-5]$/.test(game) || !Array.isArray(locked) || !locked.every((champion) => typeof champion === "string" && champions.has(champion))) return null;
+    if (!/^[1-5]$/.test(game) || !Array.isArray(locked) || locked.length > 10 || !locked.every((champion) => typeof champion === "string" && champions.has(champion))) return null;
     seriesLockedByGame[game] = [...new Set(locked)];
   }
   if (!Array.isArray(value.history) || value.history.length > 20) return null;
@@ -263,6 +279,12 @@ function normalizeScenario(value) {
     if (item.step != null && item.step !== expected.step) return null;
     history.push({ step: expected.step, side: item.side, action: expected.action, champion: item.champion, role });
   }
+  const historyChampions = history.map((item) => item.champion);
+  if (new Set(historyChampions).size !== historyChampions.length) return null;
+  const lockedChampions = new Set(Object.entries(seriesLockedByGame)
+    .filter(([game]) => Number(game) < value.gameNumber)
+    .flatMap(([, locked]) => locked));
+  if (history.some((item) => item.action === "pick" && lockedChampions.has(item.champion))) return null;
   return {
     id: value.id.trim(),
     name: value.name.trim(),
@@ -600,10 +622,10 @@ function renderDraftUI(ev) {
       const tooltip = completed
         ? `Step ${turn.step} · ${completed.side.toUpperCase()} ${actionType.toUpperCase()}: ${completed.champion}`
         : `Step ${turn.step} · ${turn.side.toUpperCase()} ${turn.action.toUpperCase()}${turn.slot ? ` (${turn.slot})` : ""}`;
-      const pipClass = completed ? `completed ${completed.side}` : isCurrent ? "current" : "upcoming";
+      const pipClass = completed ? `completed ${escapeHtml(completed.side)}` : isCurrent ? "current" : "upcoming";
       return `<span class="draft-step-pip ${pipClass}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">${turn.step}</span>`;
     }).join("");
-    return `<div class="draft-phase-group ${turns.length === 4 ? "four-step" : "six-step"}"><span class="draft-phase-label">${phase.label}</span><div class="draft-phase-pips">${pips}</div></div>`;
+    return `<div class="draft-phase-group ${turns.length === 4 ? "four-step" : "six-step"}"><span class="draft-phase-label">${escapeHtml(phase.label)}</span><div class="draft-phase-pips">${pips}</div></div>`;
   }).join("");
 
   // Factor attribution pills
@@ -622,7 +644,7 @@ function renderDraftUI(ev) {
       const val = Math.abs(v) < 0.05 ? 0 : v;
       const sign = val > 0 ? "+" : "";
       const cls = val > 0.15 ? "pos" : val < -0.15 ? "neg" : "";
-      return `<span class="factor-pill ${cls}">${labels[k] || k}: ${sign}${val.toFixed(1)} pp</span>`;
+      return `<span class="factor-pill ${cls}">${escapeHtml(labels[k] || k)}: ${sign}${val.toFixed(1)} pp</span>`;
     })
     .join("");
 
@@ -688,7 +710,7 @@ function renderDraftUI(ev) {
                 <span class="pick-champ-name" style="color:var(--muted)">${isActive ? "Selecting..." : "Open Pick"}</span>
                 <span class="role-tag">${slotLbl}</span>
               </div>
-              <div class="pick-player-name">${hintName ? `Roster ${defaultRole}: ${hintName}` : ""}</div>
+              <div class="pick-player-name">${hintName ? `Roster ${escapeHtml(defaultRole)}: ${escapeHtml(hintName)}` : ""}</div>
             </div>
           </div>`;
       }
@@ -704,10 +726,10 @@ function renderDraftUI(ev) {
       el.innerHTML = "";
       return;
     }
-    const ad = comp.ad_count + comp.mixed_count * 0.5;
-    const ap = comp.ap_count + comp.mixed_count * 0.5;
+    const ad = Number(comp.ad_count) + Number(comp.mixed_count) * 0.5;
+    const ap = Number(comp.ap_count) + Number(comp.mixed_count) * 0.5;
     const damageTotal = ad + ap;
-    const adPct = damageTotal ? Math.round((ad / damageTotal) * 100) : 0;
+    const adPct = damageTotal ? safePercent(Math.round((ad / damageTotal) * 100)) : 0;
     const apPct = damageTotal ? 100 - adPct : 0;
     const warnings = comp.warnings || [];
     const warningHtml = warnings.length
@@ -716,7 +738,7 @@ function renderDraftUI(ev) {
     el.innerHTML = `
       <div class="comp-balance-head">
         <span class="comp-balance-title">Team Comp Balance</span>
-        <span class="comp-score">${comp.balance_score}/100</span>
+        <span class="comp-score">${escapeHtml(comp.balance_score)}/100</span>
       </div>
       <div class="comp-damage-labels"><span>AD ${adPct}%</span><span>AP ${apPct}%</span></div>
       <div class="comp-damage-track ${damageTotal ? "" : "empty"}" aria-label="AD ${adPct} percent, AP ${apPct} percent">
@@ -724,9 +746,9 @@ function renderDraftUI(ev) {
         <span class="comp-damage-ap" style="width:${apPct}%"></span>
       </div>
       <div class="comp-badges">
-        <span class="comp-badge">Frontline ${comp.frontline_count}</span>
-        <span class="comp-badge">Engage ${comp.engage_count}</span>
-        <span class="comp-badge">Waveclear ${comp.waveclear_count}</span>
+        <span class="comp-badge">Frontline ${escapeHtml(comp.frontline_count)}</span>
+        <span class="comp-badge">Engage ${escapeHtml(comp.engage_count)}</span>
+        <span class="comp-badge">Waveclear ${escapeHtml(comp.waveclear_count)}</span>
         <span class="comp-badge archetype">${escapeHtml(comp.archetype)}</span>
       </div>
       <div class="comp-warnings">${warningHtml}</div>`;
@@ -751,8 +773,8 @@ function renderDraftUI(ev) {
         const isPinch = Boolean(r.pinch_alert);
         const metricHtml =
           r.action === "ban"
-            ? `<span class="rec-delta ${isPinch ? "pinch-tag" : "ban-tag"}">${isPinch ? "PINCH BAN" : `BAN · ${r.record}`}</span>`
-            : `<span class="rec-delta">${r.delta_pp >= 0 ? "+" : ""}${r.delta_pp.toFixed(1)} pp (${r.win_pct_if_picked}%)</span>`;
+            ? `<span class="rec-delta ${isPinch ? "pinch-tag" : "ban-tag"}">${isPinch ? "PINCH BAN" : `BAN · ${escapeHtml(r.record)}`}</span>`
+            : `<span class="rec-delta">${r.delta_pp >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)} pp (${escapeHtml(r.win_pct_if_picked)}%)</span>`;
         const tagHtml = (r.tags || []).length
           ? `<div class="rec-tags">${r.tags.map((tag) => {
               const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
@@ -791,12 +813,12 @@ function renderDraftUI(ev) {
       .map((p) => {
         const remStr = p.remaining_top.map((c) => `${c.champion} (${c.wins}-${c.games - c.wins})`).join(", ") || "No proven picks left";
         return `
-          <div class="pinch-row ${p.status}">
+          <div class="pinch-row ${escapeHtml(p.status)}">
             <div>
-              <div><span class="role-tag">${p.role}</span> <strong>${p.player_name}</strong> <span class="muted">(${p.remaining_proven}/${p.total_proven} proven left)</span></div>
-              <div class="muted" style="font-size:11px;margin-top:2px;">Remaining: ${remStr}</div>
+              <div><span class="role-tag">${escapeHtml(p.role)}</span> <strong>${escapeHtml(p.player_name)}</strong> <span class="muted">(${escapeHtml(p.remaining_proven)}/${escapeHtml(p.total_proven)} proven left)</span></div>
+              <div class="muted" style="font-size:11px;margin-top:2px;">Remaining: ${escapeHtml(remStr)}</div>
             </div>
-            <span class="status-badge ${p.status}">${p.status.replace("_", " ")}</span>
+            <span class="status-badge ${escapeHtml(p.status)}">${escapeHtml(p.status.replace("_", " "))}</span>
           </div>`;
       })
       .join("");
@@ -816,7 +838,7 @@ function renderDraftUI(ev) {
       .map(
         ([g, arr]) => `
         <div class="tray-game-group">
-          <div class="tray-game-label">GAME ${g} LOCKED (${arr.length} champions)</div>
+          <div class="tray-game-label">GAME ${escapeHtml(g)} LOCKED (${escapeHtml(arr.length)} champions)</div>
           <div class="tray-chips">${arr.map((c) => `<span class="tray-chip"><span>${escapeHtml(c)}</span><button type="button" class="tray-unlock-btn" data-unlock-game="${escapeHtml(g)}" data-unlock-champ="${escapeHtml(c)}" aria-label="Unlock ${escapeHtml(c)} from Game ${escapeHtml(g)}">×</button></span>`).join("")}</div>
         </div>`
       )
@@ -839,10 +861,20 @@ async function addManualFearlessLock() {
     return;
   }
 
+  const priorGame = String(Math.max(1, state.gameNumber - 1));
+  const locked = state.seriesLockedByGame[priorGame] || [];
+  if (state.history.some((action) => action.action === "pick" && action.champion === champion.name)) {
+    input.setCustomValidity("This champion is already picked in the current game.");
+    input.reportValidity();
+    return;
+  }
+  if (!locked.includes(champion.name) && (locked.length >= 10 || getAllFearlessLocked().includes(champion.name))) {
+    input.setCustomValidity("Each prior game can lock up to ten distinct, previously unlocked champions.");
+    input.reportValidity();
+    return;
+  }
   input.setCustomValidity("");
   if (state.gameNumber === 1) state.gameNumber = 2;
-  const priorGame = String(state.gameNumber - 1);
-  const locked = state.seriesLockedByGame[priorGame] || [];
   if (!locked.includes(champion.name)) state.seriesLockedByGame[priorGame] = [...locked, champion.name];
   input.value = "";
   await evaluateAndRenderDraft();
@@ -868,11 +900,11 @@ function renderChampGrid() {
       const disabled = isLocked || isUsed || state.history.length >= 20;
       const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
       return `
-        <div class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${c.name}" data-role="${c.primary_role}">
+        <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
           ${badge}
-          <div class="tile-img"><img src="${champImgUrl(c.name)}" alt="${c.name}" loading="lazy" onerror="var p=this.parentElement;this.remove();if(p)p.textContent='${champInitials(c.name)}';" /></div>
-          <div class="tile-name" title="${c.name} (${c.roles.join("/")})">${c.name}</div>
-        </div>`;
+          <span class="tile-img" aria-hidden="true"><img src="${champImgUrl(c.name)}" alt="" data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
+          <span class="tile-name" title="${escapeHtml(`${c.name} (${c.roles.join("/")})`)}">${escapeHtml(c.name)}</span>
+        </button>`;
     })
     .join("");
 
@@ -882,16 +914,31 @@ function renderChampGrid() {
 }
 
 async function applyDraftAction(champion, roleHint = "") {
-  if (state.history.length >= 20) return;
+  if (draftActionPending || state.history.length >= 20) return;
   const turn = getActiveDraftSequence()[state.history.length];
-  state.history.push({
+  const knownChampion = state.bootstrap?.champions?.some((item) => item.name === champion);
+  if (!turn || state.lastEval?.current_turn?.step !== turn.step || !knownChampion ||
+      getAllFearlessLocked().includes(champion) || state.history.some((item) => item.champion === champion)) return;
+  if (turn.action === "pick" && roleHint && !(state.bootstrap?.roles || []).includes(roleHint)) return;
+  draftActionPending = true;
+  const action = {
     step: turn.step,
     side: turn.side,
     action: turn.action,
     champion,
     role: turn.action === "pick" ? roleHint : "",
-  });
-  await evaluateAndRenderDraft();
+  };
+  state.history.push(action);
+  try {
+    await evaluateAndRenderDraft();
+  } catch (error) {
+    if (state.history[state.history.length - 1] === action) {
+      state.history.pop();
+      document.getElementById("liveDemoStatus").textContent = "Draft action was not evaluated. Please try again.";
+    }
+  } finally {
+    draftActionPending = false;
+  }
 }
 
 /* ==================== MACRO SCOUTING & SUMMONER'S RIFT MAP ==================== */
@@ -937,7 +984,7 @@ async function loadAndRenderScouting() {
     { lbl: "Fearless G3+ WR", val: `${g3.win_rate}%`, sub: `${g3.wins}W–${g3.games - g3.wins}L (n=${g3.games})` },
     { lbl: "Vision / Forward", val: `${s.avg_vspm}`, sub: `Forward ${s.avg_forward_pct}%` },
   ]
-    .map((k) => `<div class="kpi-card"><div class="kpi-label">${k.lbl}</div><div class="kpi-val">${k.val}</div><div class="kpi-sub">${k.sub}</div></div>`)
+    .map((k) => `<div class="kpi-card"><div class="kpi-label">${escapeHtml(k.lbl)}</div><div class="kpi-val">${escapeHtml(k.val)}</div><div class="kpi-sub">${escapeHtml(k.sub)}</div></div>`)
     .join("");
 
   // Draft tendencies
@@ -946,12 +993,12 @@ async function loadAndRenderScouting() {
     items.length ? items.slice(0, 6).map((x) => `<div class="tend-row"><span>${fmt(x)[0]}</span><span class="mono-chip">${fmt(x)[1]}</span></div>`).join("") : `<div class="muted">No data</div>`;
 
   document.getElementById("draftTendenciesGrid").innerHTML = `
-    <div class="tend-box"><h4>Most Banned Against ${d.name}</h4>${rowList(dt.bans_against, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Most Banned By ${d.name}</h4>${rowList(dt.bans_by, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [championLink(x.champion), `${x.count} (${x.pct}%)`])}</div>
-    <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [championLink(x.champion), Object.entries(x.roles).map(([r,n]) => `${r}:${n}`).join(" ")])}</div>
-    <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.map(championLink).join(" + "), `${x.wins}-${x.games - x.wins} (${x.win_rate}%)`])}</div>
+    <div class="tend-box"><h4>Most Banned Against ${escapeHtml(d.name)}</h4>${rowList(dt.bans_against, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>Most Banned By ${escapeHtml(d.name)}</h4>${rowList(dt.bans_by, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [championLink(x.champion), Object.entries(x.roles).map(([r,n]) => `${escapeHtml(r)}:${escapeHtml(n)}`).join(" ")])}</div>
+    <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.map(championLink).join(" + "), `${escapeHtml(x.wins)}-${escapeHtml(x.games - x.wins)} (${escapeHtml(x.win_rate)}%)`])}</div>
   `;
 
   // Roster Champion Pools
@@ -960,9 +1007,9 @@ async function loadAndRenderScouting() {
       (r) => `
       <div class="player-pool-card">
         <div class="pool-head">
-          <div><span class="role-tag">${r.role}</span> <strong>${r.player_name}</strong></div>
+          <div><span class="role-tag">${escapeHtml(r.role)}</span> <strong>${escapeHtml(r.player_name)}</strong></div>
           <span class="status-badge ${r.fearless_risk === "HIGH" ? "CRITICAL" : r.fearless_risk === "MEDIUM" ? "SQUEEZED" : "HEALTHY"}">
-            ${r.proven_champs} proven · ${r.fearless_risk} risk
+            ${escapeHtml(r.proven_champs)} proven · ${escapeHtml(r.fearless_risk)} risk
           </span>
         </div>
         <table class="pool-table">
@@ -974,10 +1021,10 @@ async function loadAndRenderScouting() {
                 (c) => `
               <tr>
                 <td>${c.signature ? `<span class="sig-dot" title="Signature pick"></span>` : ""}${championLink(c.champion)}</td>
-                <td style="font-family:var(--font-mono)">${c.wins}-${c.losses}</td>
-                <td style="font-family:var(--font-mono);color:${c.win_rate >= 60 ? "var(--green)" : c.win_rate <= 40 ? "var(--red)" : "var(--text)"}">${c.win_rate}%</td>
-                <td style="font-family:var(--font-mono)">${c.blind_pct}%</td>
-                <td style="font-family:var(--font-mono)">${c.kda}</td>
+                <td style="font-family:var(--font-mono)">${escapeHtml(c.wins)}-${escapeHtml(c.losses)}</td>
+                <td style="font-family:var(--font-mono);color:${c.win_rate >= 60 ? "var(--green)" : c.win_rate <= 40 ? "var(--red)" : "var(--text)"}">${escapeHtml(c.win_rate)}%</td>
+                <td style="font-family:var(--font-mono)">${escapeHtml(c.blind_pct)}%</td>
+                <td style="font-family:var(--font-mono)">${escapeHtml(c.kda)}</td>
               </tr>`
               )
               .join("")}
@@ -1094,14 +1141,14 @@ function drawRiftMap() {
       <div class="stat-box">
         <h4>Early Skirmish Map (0–14 min)</h4>
         <div class="muted" style="margin-bottom:8px;">Showing latest ${pts.length} kill events across filtered games.</div>
-        <div class="bar-row"><span class="bar-lbl" style="color:var(--green)">Team Kills</span><div class="bar-bg"><div class="bar-fg" style="background:var(--green);width:${Math.round(100*kills/Math.max(1,kills+deaths))}%"></div></div><span class="bar-val">${kills}</span></div>
-        <div class="bar-row"><span class="bar-lbl" style="color:var(--red)">Deaths</span><div class="bar-bg"><div class="bar-fg red" style="width:${Math.round(100*deaths/Math.max(1,kills+deaths))}%"></div></div><span class="bar-val">${deaths}</span></div>
+        <div class="bar-row"><span class="bar-lbl" style="color:var(--green)">Team Kills</span><div class="bar-bg"><div class="bar-fg" style="background:var(--green);width:${safePercent(Math.round(100*kills/Math.max(1,kills+deaths)))}%"></div></div><span class="bar-val">${escapeHtml(kills)}</span></div>
+        <div class="bar-row"><span class="bar-lbl" style="color:var(--red)">Deaths</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(Math.round(100*deaths/Math.max(1,kills+deaths)))}%"></div></div><span class="bar-val">${escapeHtml(deaths)}</span></div>
       </div>
       <div class="stat-box">
         <h4>Turret Plate Pressure by Lane</h4>
-        <div class="bar-row"><span class="bar-lbl">Top Lane</span><div class="bar-bg"><div class="bar-fg" style="width:${ps.top}%"></div></div><span class="bar-val">${ps.top}%</span></div>
-        <div class="bar-row"><span class="bar-lbl">Mid Lane</span><div class="bar-bg"><div class="bar-fg gold" style="width:${ps.mid}%"></div></div><span class="bar-val">${ps.mid}%</span></div>
-        <div class="bar-row"><span class="bar-lbl">Bot Lane</span><div class="bar-bg"><div class="bar-fg red" style="width:${ps.bot}%"></div></div><span class="bar-val">${ps.bot}%</span></div>
+        <div class="bar-row"><span class="bar-lbl">Top Lane</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(ps.top)}%"></div></div><span class="bar-val">${escapeHtml(ps.top)}%</span></div>
+        <div class="bar-row"><span class="bar-lbl">Mid Lane</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(ps.mid)}%"></div></div><span class="bar-val">${escapeHtml(ps.mid)}%</span></div>
+        <div class="bar-row"><span class="bar-lbl">Bot Lane</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(ps.bot)}%"></div></div><span class="bar-val">${escapeHtml(ps.bot)}%</span></div>
       </div>`;
     return;
   }
@@ -1148,21 +1195,21 @@ function drawRiftMap() {
   const ps = d.summary.plate_share;
   sidebar.innerHTML = `
     <div class="stat-box">
-      <h4>${sideKey.toUpperCase()} Side First Clear (n=${jm.n})</h4>
-      <div class="bar-row"><span class="bar-lbl" style="color:var(--blue)">Top Start</span><div class="bar-bg"><div class="bar-fg" style="width:${jm.top_start_pct}%"></div></div><span class="bar-val">${jm.top_start_pct}%</span></div>
-      <div class="bar-row"><span class="bar-lbl" style="color:var(--gold)">Bot Start</span><div class="bar-bg"><div class="bar-fg gold" style="width:${jm.bot_start_pct}%"></div></div><span class="bar-val">${jm.bot_start_pct}%</span></div>
+      <h4>${sideKey.toUpperCase()} Side First Clear (n=${escapeHtml(jm.n)})</h4>
+      <div class="bar-row"><span class="bar-lbl" style="color:var(--blue)">Top Start</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(jm.top_start_pct)}%"></div></div><span class="bar-val">${escapeHtml(jm.top_start_pct)}%</span></div>
+      <div class="bar-row"><span class="bar-lbl" style="color:var(--gold)">Bot Start</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(jm.bot_start_pct)}%"></div></div><span class="bar-val">${escapeHtml(jm.bot_start_pct)}%</span></div>
     </div>
     <div class="stat-box">
       <h4>3:30–4:30 Jungler Presence</h4>
-      <div class="bar-row"><span class="bar-lbl">Top Sector</span><div class="bar-bg"><div class="bar-fg" style="width:${jm.gank_zone_pct.top}%"></div></div><span class="bar-val">${jm.gank_zone_pct.top}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Mid Sector</span><div class="bar-bg"><div class="bar-fg gold" style="width:${jm.gank_zone_pct.mid}%"></div></div><span class="bar-val">${jm.gank_zone_pct.mid}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Bot Sector</span><div class="bar-bg"><div class="bar-fg red" style="width:${jm.gank_zone_pct.bot}%"></div></div><span class="bar-val">${jm.gank_zone_pct.bot}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Top Sector</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(jm.gank_zone_pct.top)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.top)}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Mid Sector</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(jm.gank_zone_pct.mid)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.mid)}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Bot Sector</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(jm.gank_zone_pct.bot)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.bot)}%</span></div>
     </div>
     <div class="stat-box">
       <h4>Turret Plate Share (Lane Focus)</h4>
-      <div class="bar-row"><span class="bar-lbl">Top</span><div class="bar-bg"><div class="bar-fg" style="width:${ps.top}%"></div></div><span class="bar-val">${ps.top}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Mid</span><div class="bar-bg"><div class="bar-fg gold" style="width:${ps.mid}%"></div></div><span class="bar-val">${ps.mid}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Bot</span><div class="bar-bg"><div class="bar-fg red" style="width:${ps.bot}%"></div></div><span class="bar-val">${ps.bot}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Top</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(ps.top)}%"></div></div><span class="bar-val">${escapeHtml(ps.top)}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Mid</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(ps.mid)}%"></div></div><span class="bar-val">${escapeHtml(ps.mid)}%</span></div>
+      <div class="bar-row"><span class="bar-lbl">Bot</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(ps.bot)}%"></div></div><span class="bar-val">${escapeHtml(ps.bot)}%</span></div>
     </div>`;
 }
 
@@ -1183,10 +1230,10 @@ async function loadAndRenderBrief() {
     const h2h = data.head_to_head;
     content.innerHTML = `
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${h2h.our_wins} – ${h2h.opp_wins}</div><div class="kpi-sub">Total ${h2h.games} pro games</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${data.pre_draft_odds.our_blue_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Red)</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${data.pre_draft_odds.our_red_win_pct}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Blue)</div></div>
-      <div class="kpi-card"><div class="kpi-label">Fearless G3+ Edge</div><div class="kpi-val">${data.our_fearless_splits["G3+"].win_rate}% vs ${data.opp_fearless_splits["G3+"].win_rate}%</div><div class="kpi-sub">Our G3+ vs Opp G3+ WR</div></div>
+      <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${escapeHtml(h2h.our_wins)} – ${escapeHtml(h2h.opp_wins)}</div><div class="kpi-sub">Total ${escapeHtml(h2h.games)} pro games</div></div>
+      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${escapeHtml(data.pre_draft_odds.our_blue_win_pct)}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Red)</div></div>
+      <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${escapeHtml(data.pre_draft_odds.our_red_win_pct)}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Blue)</div></div>
+      <div class="kpi-card"><div class="kpi-label">Fearless G3+ Edge</div><div class="kpi-val">${escapeHtml(data.our_fearless_splits["G3+"].win_rate)}% vs ${escapeHtml(data.opp_fearless_splits["G3+"].win_rate)}%</div><div class="kpi-sub">Our G3+ vs Opp G3+ WR</div></div>
     </div>
 
     <div class="wc-grid">
@@ -1214,11 +1261,11 @@ async function loadAndRenderBrief() {
           .map(
             (m) => `
           <div class="mirror-row">
-            <span class="mirror-val blue">${m.our}${m.unit}</span>
-            <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${Math.min(100, m.our)}%"></div></div>
+            <span class="mirror-val blue">${escapeHtml(m.our)}${escapeHtml(m.unit)}</span>
+            <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${safePercent(m.our)}%"></div></div>
             <span class="mirror-lbl">${escapeHtml(m.metric)}</span>
-            <div class="mirror-track"><div class="mirror-fill-red" style="width:${Math.min(100, m.opp)}%"></div></div>
-            <span class="mirror-val red">${m.opp}${m.unit}</span>
+            <div class="mirror-track"><div class="mirror-fill-red" style="width:${safePercent(m.opp)}%"></div></div>
+            <span class="mirror-val red">${escapeHtml(m.opp)}${escapeHtml(m.unit)}</span>
           </div>`
           )
           .join("")}
@@ -1299,7 +1346,7 @@ function renderMethodology() {
         <tbody>${ablationRows}</tbody>
       </table>
       <p class="muted" style="margin-top:10px;font-family:var(--font-mono);font-size:11.5px;">
-        Total Valid Games: ${v.total_games} · Train: ${v.train_games} · Out-of-Sample Test: ${v.test_games} (${v.test_period}) · Blue-side prior: ${(v.blue_prior_rate * 100).toFixed(1)}%
+        Total Valid Games: ${escapeHtml(v.total_games)} · Train: ${escapeHtml(v.train_games)} · Out-of-Sample Test: ${escapeHtml(v.test_games)} (${escapeHtml(v.test_period)}) · Blue-side prior: ${(v.blue_prior_rate * 100).toFixed(1)}%
       </p>
     </div>
 
@@ -1341,6 +1388,18 @@ async function loadAndRenderAudit(seriesId = "", gameNumber = null) {
   renderAuditSelectedGame();
 }
 
+function activateTab(tabName) {
+  document.querySelectorAll(".nav-tab").forEach((tab) => {
+    const active = tab.dataset.tab === tabName;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+  });
+}
+
 async function openDraftAuditForMatch(button) {
   const seriesId = button.dataset.auditSeries;
   const gameNumber = Number(button.dataset.auditGame);
@@ -1354,10 +1413,7 @@ async function openDraftAuditForMatch(button) {
   state.auditSeriesId = seriesId;
   select.value = seriesId;
 
-  document.querySelectorAll(".nav-tab").forEach((tab) => tab.classList.remove("active"));
-  document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.remove("active"));
-  document.querySelector('.nav-tab[data-tab="audit"]').classList.add("active");
-  document.getElementById("tab-audit").classList.add("active");
+  activateTab("audit");
 
   await loadAndRenderAudit(seriesId, gameNumber);
 }
@@ -1378,18 +1434,18 @@ function renderAuditGamesStrip() {
       return `
         <button class="audit-game-card ${idx === state.auditGameIdx ? "active" : ""}" data-gidx="${idx}">
           <div class="audit-game-top">
-            <strong>GAME ${g.game_number}</strong>
-            <span class="mono-chip">${g.duration_min}m · ${g.blue_kills}-${g.red_kills}</span>
+            <strong>GAME ${escapeHtml(g.game_number)}</strong>
+            <span class="mono-chip">${escapeHtml(g.duration_min)}m · ${escapeHtml(g.blue_kills)}-${escapeHtml(g.red_kills)}</span>
           </div>
           <div style="font-size:12px;margin-bottom:4px;">
-            <span style="color:var(--blue)">${g.blue_team_name}</span> vs <span style="color:var(--red)">${g.red_team_name}</span>
+            <span style="color:var(--blue)">${escapeHtml(g.blue_team_name)}</span> vs <span style="color:var(--red)">${escapeHtml(g.red_team_name)}</span>
           </div>
           <div class="muted" style="font-size:11.5px;">
-            Winner: <strong style="color:var(--green)">${g.winner_team_name}</strong> (${g.winner_side.toUpperCase()})
+            Winner: <strong style="color:var(--green)">${escapeHtml(g.winner_team_name)}</strong> (${escapeHtml(g.winner_side).toUpperCase()})
           </div>
           <div style="font-family:var(--font-mono);font-size:11.5px;margin-top:4px;">
-            Blue EV: ${g.pre_draft_blue_pct}% &rarr; ${g.post_draft_blue_pct}%
-            <span style="color:${shiftCol}">(${shiftSign}${g.draft_shift_blue_pp} pp)</span>
+            Blue EV: ${escapeHtml(g.pre_draft_blue_pct)}% &rarr; ${escapeHtml(g.post_draft_blue_pct)}%
+            <span style="color:${shiftCol}">(${shiftSign}${escapeHtml(g.draft_shift_blue_pp)} pp)</span>
           </div>
         </button>`;
     })
@@ -1416,8 +1472,8 @@ function renderAuditSelectedGame() {
 
   const shiftSign = g.draft_shift_blue_pp >= 0 ? "+" : "";
   document.getElementById("auditShiftBadges").innerHTML = `
-    <span class="mono-chip">Pre-Draft Blue: ${g.pre_draft_blue_pct}%</span>
-    <span class="mono-chip gold">Post-Draft Blue: ${g.post_draft_blue_pct}% (${shiftSign}${g.draft_shift_blue_pp} pp)</span>
+    <span class="mono-chip">Pre-Draft Blue: ${escapeHtml(g.pre_draft_blue_pct)}%</span>
+    <span class="mono-chip gold">Post-Draft Blue: ${escapeHtml(g.post_draft_blue_pct)}% (${shiftSign}${escapeHtml(g.draft_shift_blue_pp)} pp)</span>
   `;
 
   // Draw crisp 20-step Win-Probability Swing Line Chart
@@ -1517,12 +1573,12 @@ function renderAuditSelectedGame() {
   const callouts = [];
   if (big) {
     const sgn = big.delta_blue_pp >= 0 ? "+" : "";
-    callouts.push(`<div class="callout-chip gold">Biggest Draft Swing: Step #${big.step} (${big.side.toUpperCase()} picked ${big.champion} · ${sgn}${big.delta_blue_pp} pp Blue EV)</div>`);
+    callouts.push(`<div class="callout-chip gold">Biggest Draft Swing: Step #${escapeHtml(big.step)} (${escapeHtml(big.side).toUpperCase()} picked ${escapeHtml(big.champion)} · ${sgn}${escapeHtml(big.delta_blue_pp)} pp Blue EV)</div>`);
   }
   if (g.squeezed_roles && g.squeezed_roles.length) {
-    callouts.push(`<div class="callout-chip">Fearless Pool Squeeze entering G${g.game_number}: ${g.squeezed_roles.slice(0, 3).join(" · ")}</div>`);
+    callouts.push(`<div class="callout-chip">Fearless Pool Squeeze entering G${escapeHtml(g.game_number)}: ${g.squeezed_roles.slice(0, 3).map(escapeHtml).join(" · ")}</div>`);
   } else {
-    callouts.push(`<div class="callout-chip">Fearless Pool Status entering G${g.game_number}: All starting roles had ≥3 proven picks available</div>`);
+    callouts.push(`<div class="callout-chip">Fearless Pool Status entering G${escapeHtml(g.game_number)}: All starting roles had ≥3 proven picks available</div>`);
   }
   document.getElementById("auditCalloutBar").innerHTML = callouts.join("");
 
@@ -1532,17 +1588,17 @@ function renderAuditSelectedGame() {
     .map((pt) => {
       const sgn = pt.delta_blue_pp > 0 ? "+" : "";
       const dCol = pt.delta_blue_pp > 0.2 ? "var(--blue)" : pt.delta_blue_pp < -0.2 ? "var(--red)" : "var(--muted)";
-      const sideBadge = `<span class="side-badge ${pt.side}">${pt.side.toUpperCase()}</span>`;
+      const sideBadge = `<span class="side-badge ${escapeHtml(pt.side)}">${escapeHtml(pt.side).toUpperCase()}</span>`;
       return `
         <tr>
-          <td style="font-family:var(--font-mono)">#${pt.step}</td>
+          <td style="font-family:var(--font-mono)">#${escapeHtml(pt.step)}</td>
           <td>${sideBadge}</td>
-          <td style="text-transform:uppercase;font-size:11px;font-weight:700;color:${pt.type === "ban" ? "var(--red)" : "var(--green)"}">${pt.type}</td>
-          <td><div style="display:flex;align-items:center;gap:8px;">${renderAvatarHtml(pt.champion, "champ-avatar")}<span style="font-weight:600">${pt.champion}</span></div></td>
-          <td>${pt.role ? `<span class="role-tag">${pt.role}</span> ${pt.player_name}` : `<span class="muted">—</span>`}</td>
-          <td style="font-family:var(--font-mono)">${pt.blue_win_pct}%</td>
-          <td style="font-family:var(--font-mono);color:${dCol}">${pt.type === "pick" ? `${sgn}${pt.delta_blue_pp} pp` : "—"}</td>
-          <td><button class="btn btn-secondary btn-sm fork-btn" data-step="${pt.step}">Fork from Step ${pt.step} &#8599;</button></td>
+          <td style="text-transform:uppercase;font-size:11px;font-weight:700;color:${pt.type === "ban" ? "var(--red)" : "var(--green)"}">${escapeHtml(pt.type)}</td>
+          <td><div style="display:flex;align-items:center;gap:8px;">${renderAvatarHtml(pt.champion, "champ-avatar")}<span style="font-weight:600">${escapeHtml(pt.champion)}</span></div></td>
+          <td>${pt.role ? `<span class="role-tag">${escapeHtml(pt.role)}</span> ${escapeHtml(pt.player_name)}` : `<span class="muted">—</span>`}</td>
+          <td style="font-family:var(--font-mono)">${escapeHtml(pt.blue_win_pct)}%</td>
+          <td style="font-family:var(--font-mono);color:${dCol}">${pt.type === "pick" ? `${sgn}${escapeHtml(pt.delta_blue_pp)} pp` : "—"}</td>
+          <td><button class="btn btn-secondary btn-sm fork-btn" data-step="${escapeHtml(pt.step)}">Fork from Step ${escapeHtml(pt.step)} &#8599;</button></td>
         </tr>`;
     })
     .join("");
@@ -1558,10 +1614,9 @@ function renderAuditSelectedGame() {
   });
 }
 
-async function forkAuditAtStep(targetStep) {
-  const d = state.auditData;
+async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = state.auditGameIdx) {
   if (!d) return;
-  const g = d.games[state.auditGameIdx];
+  const g = d.games[gameIndex];
   const firstStep = g.timeline.find((step) => step.step === 1);
 
   // Configure War Room with exact matchup, prior Fearless lockouts, and steps 1..(targetStep-1)
@@ -1572,7 +1627,7 @@ async function forkAuditAtStep(targetStep) {
   document.getElementById("redTeamSelect").value = state.redTeamId;
 
   state.seriesLockedByGame = {};
-  for (let i = 0; i < state.auditGameIdx; i++) {
+  for (let i = 0; i < gameIndex; i++) {
     const prevG = d.games[i];
     state.seriesLockedByGame[prevG.game_number] = prevG.timeline
       .filter((t) => t.type === "pick" && t.champion)
@@ -1591,8 +1646,7 @@ async function forkAuditAtStep(targetStep) {
   resetDraftRenderBaseline();
 
   // Switch active tab to Fearless War Room
-  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "draft"));
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-draft"));
+  activateTab("draft");
   await evaluateAndRenderDraft();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -1601,6 +1655,8 @@ async function forkAuditAtStep(targetStep) {
 
 async function loadC9Demo() {
   const button = document.getElementById("liveDemoBtn");
+  if (button.disabled) return;
+  const previousDraftRequest = draftEvalRequest;
   const status = document.getElementById("liveDemoStatus");
   const defaultLabel = "⚡ C9 G4 Demo";
   button.disabled = true;
@@ -1630,10 +1686,11 @@ async function loadC9Demo() {
     }
     if (gameIndex < 0) throw new Error("The selected series has no Game 4 audit.");
 
-    state.auditData = auditData;
-    state.auditGameIdx = gameIndex;
-    resetDraftRenderBaseline();
-    await forkAuditAtStep(13);
+    if (draftEvalRequest !== previousDraftRequest || !document.getElementById("tab-draft").classList.contains("active")) {
+      status.textContent = "Demo cancelled; your current selection was kept.";
+      return;
+    }
+    await forkAuditAtStep(13, auditData, gameIndex);
     const lockCount = Object.values(state.seriesLockedByGame).reduce((total, champions) => total + champions.length, 0);
     status.textContent = `Game 4 loaded · ${lockCount} Fearless locks · First pick: ${state.firstPickSide.toUpperCase()}.`;
   } catch (error) {
@@ -1667,6 +1724,7 @@ async function loadSelectedReplay() {
     ];
   }
   state.gameNumber = targetGame.game_number;
+  state.firstPickSide = targetGame.draft_actions?.[0]?.side === "red" ? "red" : "blue";
   state.history = []; // Ready to simulate the decider game draft with all prior games Fearless-locked!
   resetDraftRenderBaseline();
   await evaluateAndRenderDraft();
@@ -1687,7 +1745,7 @@ async function init() {
 
   // Populate team selectors
   const teamOpts = data.teams
-    .map((t) => `<option value="${t.team_id}">${t.name} (${t.region} · ${t.wins}-${t.games - t.wins})</option>`)
+    .map((t) => `<option value="${escapeHtml(t.team_id)}">${escapeHtml(t.name)} (${escapeHtml(t.region)} · ${escapeHtml(t.wins)}-${escapeHtml(t.games - t.wins)})</option>`)
     .join("");
   const bSel = document.getElementById("blueTeamSelect");
   const rSel = document.getElementById("redTeamSelect");
@@ -1706,7 +1764,7 @@ async function init() {
 
   // Populate featured BO3/BO5 series replay dropdowns (War Room + Draft Audit)
   const seriesOpts = data.featured_series
-    .map((s) => `<option value="${s.series_id}">${s.date} · ${s.team1_name} vs ${s.team2_name} (${s.score}, ${s.games_count}G · ${s.event})</option>`)
+    .map((s) => `<option value="${escapeHtml(s.series_id)}">${escapeHtml(s.date)} · ${escapeHtml(s.team1_name)} vs ${escapeHtml(s.team2_name)} (${escapeHtml(s.score)}, ${escapeHtml(s.games_count)}G · ${escapeHtml(s.event)})</option>`)
     .join("");
   const repSel = document.getElementById("replaySelect");
   const auditSel = document.getElementById("auditSeriesSelect");
@@ -1724,23 +1782,40 @@ async function init() {
   // Tab navigation
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      activateTab(btn.dataset.tab);
       if (btn.dataset.tab === "audit") await loadAndRenderAudit();
       if (btn.dataset.tab === "scouting") await loadAndRenderScouting();
       if (btn.dataset.tab === "brief") await loadAndRenderBrief();
+    });
+    btn.addEventListener("keydown", (event) => {
+      const tabs = Array.from(document.querySelectorAll(".nav-tab"));
+      const index = tabs.indexOf(btn);
+      const next = event.key === "ArrowRight" ? (index + 1) % tabs.length
+        : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
+          : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+      if (next >= 0) {
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }
     });
   });
 
   // Global matchup selectors
   bSel.addEventListener("change", async () => {
+    if (bSel.value === state.redTeamId) {
+      bSel.value = state.blueTeamId;
+      return;
+    }
     state.blueTeamId = bSel.value;
     await evaluateAndRenderDraft();
     if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
   });
   rSel.addEventListener("change", async () => {
+    if (rSel.value === state.blueTeamId) {
+      rSel.value = state.redTeamId;
+      return;
+    }
     state.redTeamId = rSel.value;
     state.scoutTeamId = rSel.value;
     state.scoutPatch = "all";
@@ -1912,5 +1987,5 @@ async function init() {
 
 init().catch((err) => {
   console.error("FearlessLens init failed:", err);
-  document.body.innerHTML = `<div style="padding:40px;color:#ff4655;font-family:monospace;">Failed to initialize FearlessLens: ${err.message}</div>`;
+  document.body.innerHTML = `<div role="alert" style="padding:40px;color:#ff4655;font-family:monospace;">Failed to initialize FearlessLens: ${escapeHtml(err.message)}</div>`;
 });

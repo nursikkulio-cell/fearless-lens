@@ -33,19 +33,19 @@
         </div>
       </div>
 
-      <nav class="nav-tabs" role="tablist">
-        <button class="nav-tab active" data-tab="draft">Fearless War Room</button>
-        <button class="nav-tab" data-tab="audit">Draft Audit &amp; Replay</button>
-        <button class="nav-tab" data-tab="scouting">Macro Scouting &amp; Map</button>
-        <button class="nav-tab" data-tab="brief">How to Win Brief</button>
-        <button class="nav-tab" data-tab="methodology">ML &amp; Data</button>
+      <nav class="nav-tabs" role="tablist" aria-label="FearlessLens sections">
+        <button id="draftTab" class="nav-tab active" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="true" tabindex="0">Fearless War Room</button>
+        <button id="auditTab" class="nav-tab" data-tab="audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Draft Audit &amp; Replay</button>
+        <button id="scoutingTab" class="nav-tab" data-tab="scouting" role="tab" aria-controls="tab-scouting" aria-selected="false" tabindex="-1">Macro Scouting &amp; Map</button>
+        <button id="briefTab" class="nav-tab" data-tab="brief" role="tab" aria-controls="tab-brief" aria-selected="false" tabindex="-1">How to Win Brief</button>
+        <button id="methodologyTab" class="nav-tab" data-tab="methodology" role="tab" aria-controls="tab-methodology" aria-selected="false" tabindex="-1">ML &amp; Data</button>
       </nav>
     </header>
 
     <!-- Main Content Views -->
     <main class="main-content">
       <!-- ==================== TAB 1: FEARLESS DRAFT WAR ROOM ==================== -->
-      <section id="tab-draft" class="tab-panel active">
+      <section id="tab-draft" class="tab-panel active" role="tabpanel" aria-labelledby="draftTab" tabindex="0">
         <!-- Series & Replay Controls -->
         <div class="toolbar-card">
           <div class="toolbar-left">
@@ -232,11 +232,11 @@
       </section>
 
       <!-- ==================== TAB 2: POST-SERIES DRAFT AUDIT & REPLAY ==================== -->
-      <section id="tab-audit" class="tab-panel">
+      <section id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="auditTab" tabindex="0">
         <div class="toolbar-card">
           <div class="toolbar-left">
             <span class="toolbar-label">PRO SERIES AUDIT</span>
-            <select id="auditSeriesSelect" style="min-width: 340px;"></select>
+            <select id="auditSeriesSelect" aria-label="Series to audit"></select>
           </div>
           <div class="toolbar-right">
             <span id="auditSeriesMeta" class="mono-chip gold">Select a BO3/BO5 series</span>
@@ -264,12 +264,12 @@
               <span class="muted">Click <strong>Fork in War Room</strong> on any step to replay the draft from that exact moment with real Fearless lockouts</span>
             </div>
           </div>
-          <div id="auditStepsTableWrap"></div>
+          <div id="auditStepsTableWrap" class="audit-steps-table-wrap"></div>
         </div>
       </section>
 
       <!-- ==================== TAB 3: MACRO SCOUTING & JUNGLE MAP ==================== -->
-      <section id="tab-scouting" class="tab-panel">
+      <section id="tab-scouting" class="tab-panel" role="tabpanel" aria-labelledby="scoutingTab" tabindex="0">
         <div class="toolbar-card">
           <div class="toolbar-left">
             <span class="toolbar-label">SCOUTING TARGET</span>
@@ -350,7 +350,7 @@
       </section>
 
       <!-- ==================== TAB 3: HOW TO WIN COACH BRIEF ==================== -->
-      <section id="tab-brief" class="tab-panel">
+      <section id="tab-brief" class="tab-panel" role="tabpanel" aria-labelledby="briefTab" tabindex="0">
         <div class="toolbar-card">
           <div class="toolbar-left">
             <h2 id="briefHeadline">Pre-Series Coach Game Plan</h2>
@@ -363,7 +363,7 @@
       </section>
 
       <!-- ==================== TAB 4: ML & METHODOLOGY ==================== -->
-      <section id="tab-methodology" class="tab-panel">
+      <section id="tab-methodology" class="tab-panel" role="tabpanel" aria-labelledby="methodologyTab" tabindex="0">
         <div id="methodologyContent" class="methodology-grid"></div>
       </section>
     </main>

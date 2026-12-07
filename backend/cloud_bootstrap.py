@@ -11,6 +11,7 @@ import concurrent.futures
 import csv
 import json
 import pathlib
+import re
 import shutil
 import tempfile
 import time
@@ -20,6 +21,23 @@ from backend.etl import DERIVED_DIR, run_etl
 from backend.ml_model import train_and_evaluate
 
 BASE_URL = "https://raw.githubusercontent.com/cloud9esports/stl-hackathon-2026-grid-starter/main/"
+
+
+def _safe_feed_path(root: pathlib.Path, rel: str) -> pathlib.Path:
+    normalized = rel.replace("\\", "/")
+    parts = normalized.split("/")
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or any(part in {"", ".", ".."} for part in parts)
+        or any(re.search(r"[:?#\x00-\x1f]", part) for part in parts)
+    ):
+        raise ValueError(f"Unsafe feed path: {rel!r}")
+    root_path = root.resolve()
+    destination = root_path.joinpath(*parts).resolve()
+    if root_path not in destination.parents:
+        raise ValueError(f"Feed path escapes temporary directory: {rel!r}")
+    return destination
 
 
 def _fetch_file(args: tuple[str, pathlib.Path]) -> tuple[str, bool]:
@@ -51,12 +69,14 @@ def build_ephemeral_demo(workers: int = 2) -> None:
         ]
         print("[CLOUD-BUILD] Downloading LoL metadata tables...", flush=True)
         for rel in meta_files:
-            ok = _fetch_file((rel, tmp_dir / rel))[1]
+            ok = _fetch_file((rel, _safe_feed_path(tmp_dir, rel)))[1]
             if not ok:
                 raise RuntimeError(f"Failed to download {rel}")
 
-        series_rows = list(csv.DictReader((tmp_dir / "lol" / "series.csv").open(encoding="utf-8")))
-        tasks = [(r["file"], tmp_dir / r["file"]) for r in series_rows if r.get("file")]
+        with (tmp_dir / "lol/series.csv").open(encoding="utf-8") as manifest:
+            tasks = [(r["file"], _safe_feed_path(tmp_dir, r["file"])) for r in csv.DictReader(manifest)]
+        if not tasks:
+            raise RuntimeError("No series feeds were listed in downloaded metadata")
         print(f"[CLOUD-BUILD] Downloading {len(tasks)} official LoL GRID series feeds...", flush=True)
         done = failed = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
@@ -67,6 +87,8 @@ def build_ephemeral_demo(workers: int = 2) -> None:
                     failed += 1
                 if (done + failed) % 150 == 0 or (done + failed) == len(tasks):
                     print(f"  [{done + failed}/{len(tasks)}] ok={done} failed={failed} ({time.time()-t0:.1f}s)", flush=True)
+        if failed:
+            raise RuntimeError(f"Feed downloads incomplete: {failed} of {len(tasks)} failed")
 
         print("[CLOUD-BUILD] Running streaming ETL...", flush=True)
         games_path = run_etl(data_dir=tmp_dir, workers=workers)
@@ -81,7 +103,7 @@ def build_ephemeral_demo(workers: int = 2) -> None:
             flush=True,
         )
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        shutil.rmtree(tmp_dir)
         print("[CLOUD-BUILD] Cleaned up temporary raw GRID files.", flush=True)
 
 

@@ -12,4 +12,4 @@ services:
       - key: CLOUD_DEMO_BUILD
         value: "1"
       - key: FEARLESS_JUDGE_CODE
-        value: "c9-stl-2026"
+        sync: false
