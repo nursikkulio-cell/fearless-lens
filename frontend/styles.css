@@ -126,6 +126,7 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 
 .game-pills, .pill-group, .map-toggles { display: flex; gap: 4px; }
 .first-pick-group { display: flex; align-items: center; gap: 6px; }
+.spar-mode-group { display: flex; align-items: center; gap: 6px; }
 .pill {
   background: var(--surface-2); color: var(--muted);
   border: 1px solid var(--border); border-radius: 7px;
@@ -181,6 +182,11 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 }
 .turn-pill.red-turn { background: var(--red-dim); color: var(--red); border-color: rgba(255, 70, 85, 0.5); }
 .turn-pill.done-turn { background: var(--green-dim); color: var(--green); border-color: rgba(16, 217, 138, 0.5); }
+.winbar-turn-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; }
+.stage-clock-badge { display: none; font: 700 11px var(--font-mono); color: var(--green); padding: 3px 7px; border: 1px solid rgba(16, 217, 138, 0.35); border-radius: 999px; background: rgba(16, 217, 138, 0.08); }
+.stage-clock-badge.active { display: inline-flex; }
+.stage-clock-badge.warning { color: var(--gold); border-color: rgba(245, 183, 0, 0.5); background: var(--gold-dim); }
+.stage-clock-badge.critical { color: #fff; border-color: var(--red); background: rgba(255, 70, 85, 0.8); animation: clockUrgency 700ms ease-in-out infinite alternate; }
 .model-tag { font-size: 11px; color: var(--muted); margin-top: 3px; font-family: var(--font-mono); }
 
 .winbar-track {
@@ -360,6 +366,16 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 .rec-tag { color: var(--muted); background: rgba(148, 179, 224, 0.06); }
 .rec-tag.comp-fix { color: var(--green); border-color: rgba(16, 217, 138, 0.3); background: var(--green-dim); }
 .rec-tag.comp-risk { color: #ff8a93; border-color: rgba(255, 70, 85, 0.35); background: var(--red-dim); }
+.ai-thinking-banner { grid-column: 1 / -1; color: var(--blue); font-size: 12px; padding: 12px; border: 1px solid rgba(0, 180, 255, 0.28); border-radius: 8px; background: rgba(0, 180, 255, 0.07); }
+.ai-coach-log { max-height: 150px; overflow-y: auto; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(7, 17, 30, 0.68); }
+.ai-coach-log:empty { display: none; }
+.ai-coach-log-title { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
+.ai-coach-log-entry { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; padding: 5px 0; border-top: 1px solid rgba(148, 179, 224, 0.08); font-size: 10.5px; }
+.ai-coach-log-entry:first-of-type { border-top: 0; }
+.ai-coach-log-side { color: var(--blue); font: 700 9px var(--font-mono); white-space: nowrap; }
+.ai-coach-log-side.red { color: var(--red); }
+.ai-coach-log-move { color: var(--text); font-weight: 700; min-width: 0; }
+.ai-coach-log-rationale { grid-column: 2; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
 
 .picker-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .picker-controls input { flex: 1; min-width: 180px; }
@@ -728,6 +744,7 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes clockUrgency { from { opacity: 0.72; } to { opacity: 1; box-shadow: 0 0 12px rgba(255, 70, 85, 0.45); } }
 
 @media (max-width: 900px) {
   .draft-phase-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -766,6 +783,8 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
   .nav-tab { flex: 1 1 auto; padding: 7px 8px; }
   .toolbar-card, .toolbar-left, .toolbar-right { min-width: 0; }
   .toolbar-left, .toolbar-right { width: 100%; }
+  .spar-mode-group { flex-wrap: wrap; }
+  #sparModePills { flex-wrap: wrap; }
   .toolbar-card select { max-width: 100%; min-width: 0; }
   .replay-box { min-width: 0; width: 100%; }
   .replay-box select { flex: 1; width: 0; }

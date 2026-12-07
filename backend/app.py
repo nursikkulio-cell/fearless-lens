@@ -216,9 +216,7 @@ def team_dossier(
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
-@app.post("/api/draft/evaluate")
-def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
-    eng = get_engine()
+def _validated_draft_args(req: DraftEvalRequest, eng: ScoutingEngine) -> dict[str, Any]:
     if req.blue_team_id == req.red_team_id:
         raise HTTPException(status_code=422, detail="Blue and Red teams must be different")
     unknown_teams = {req.blue_team_id, req.red_team_id} - eng.teams.keys()
@@ -232,18 +230,36 @@ def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Draft contains an unknown champion")
     if {pick.champion for pick in current_picks} & set(req.fearless_locked):
         raise HTTPException(status_code=422, detail="A Fearless-locked champion cannot be picked")
-    return eng.evaluate_draft_state(
-        blue_team_id=req.blue_team_id,
-        red_team_id=req.red_team_id,
-        game_number=req.game_number,
-        fearless_locked=req.fearless_locked,
-        blue_bans=req.blue_bans,
-        red_bans=req.red_bans,
-        blue_picks=[{"champion": p.champion, "role": p.role} for p in req.blue_picks],
-        red_picks=[{"champion": p.champion, "role": p.role} for p in req.red_picks],
-        step_index=req.step_index,
-        first_pick_side=req.first_pick_side,
-    )
+    return {
+        "blue_team_id": req.blue_team_id,
+        "red_team_id": req.red_team_id,
+        "game_number": req.game_number,
+        "fearless_locked": req.fearless_locked,
+        "blue_bans": req.blue_bans,
+        "red_bans": req.red_bans,
+        "blue_picks": [{"champion": p.champion, "role": p.role} for p in req.blue_picks],
+        "red_picks": [{"champion": p.champion, "role": p.role} for p in req.red_picks],
+        "step_index": req.step_index,
+        "first_pick_side": req.first_pick_side,
+    }
+
+
+@app.post("/api/draft/evaluate")
+def draft_evaluate(req: DraftEvalRequest) -> dict[str, Any]:
+    eng = get_engine()
+    return eng.evaluate_draft_state(**_validated_draft_args(req, eng))
+
+
+@app.post("/api/draft/ai-move")
+def draft_ai_move(req: DraftEvalRequest) -> dict[str, Any]:
+    eng = get_engine()
+    args = _validated_draft_args(req, eng)
+    try:
+        return eng.choose_ai_coach_move(**args)
+    except ValueError as error:
+        if str(error) == "Draft is already complete":
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        raise
 
 
 @app.get("/api/matchup/how-to-win")

@@ -64,6 +64,15 @@
                 <button class="pill" data-firstpick="red" type="button">Red</button>
               </div>
             </div>
+            <div class="spar-mode-group">
+              <span class="toolbar-label">SPAR MODE</span>
+              <div class="game-pills" id="sparModePills">
+                <button class="pill active" data-sparmode="manual" type="button">Manual</button>
+                <button class="pill" data-sparmode="coach-blue" type="button">⚔️ vs Red AI</button>
+                <button class="pill" data-sparmode="coach-red" type="button">⚔️ vs Blue AI</button>
+              </div>
+            </div>
+            <button id="stageClockToggle" class="pill" type="button" aria-pressed="false" title="Enable authentic 30-second LCS stage draft shot clock">⏱ 30s Clock</button>
             <button id="lockGameBtn" class="btn btn-gold" title="Move current picks into Fearless Lockout and advance to next game">
               Lock Picks &rarr; Next Game
             </button>
@@ -94,6 +103,7 @@
               <div class="winbar-turn-row">
                 <div class="turn-pill" id="activeTurnPill">STEP 1 · BLUE BAN 1</div>
                 <span id="wbDeltaBadge" class="wb-delta"></span>
+                <span id="stageClockBadge" class="stage-clock-badge" aria-live="off"></span>
               </div>
               <div class="model-tag" id="modelAccBadge">ML Walk-Forward 2026 Acc: —</div>
             </div>
@@ -138,6 +148,7 @@
                 <span class="badge-live" id="fearlessLockedBadge">0 Fearless Locked</span>
               </div>
               <div id="recommendationsList" class="rec-list"></div>
+              <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
             </div>
 
             <div class="champ-picker-panel">

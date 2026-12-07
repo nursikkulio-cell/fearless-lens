@@ -223,6 +223,7 @@ class ScoutingEngine:
         self.games = games
         self.model_bundle = model_bundle
         self.predictor = DraftPredictor(model_bundle)
+        self._ai_habits_cache: dict[str, dict[str, dict[str, float]]] = {}
 
         # Build fast lookup indexes
         self.teams: dict[str, dict[str, Any]] = {}
@@ -1450,6 +1451,122 @@ class ScoutingEngine:
                 "red": red_pinch,
             },
             "recommendations": recommendations,
+        }
+
+    def choose_ai_coach_move(
+        self,
+        blue_team_id: str,
+        red_team_id: str,
+        game_number: int,
+        fearless_locked: list[str],
+        blue_bans: list[str],
+        red_bans: list[str],
+        blue_picks: list[dict[str, str]],
+        red_picks: list[dict[str, str]],
+        step_index: int,
+        first_pick_side: str = "blue",
+    ) -> dict[str, Any]:
+        """Choose a legal move, modestly favoring the acting team's historical draft habits."""
+        eval_res = self.evaluate_draft_state(
+            blue_team_id=blue_team_id,
+            red_team_id=red_team_id,
+            game_number=game_number,
+            fearless_locked=fearless_locked,
+            blue_bans=blue_bans,
+            red_bans=red_bans,
+            blue_picks=blue_picks,
+            red_picks=red_picks,
+            step_index=step_index,
+            first_pick_side=first_pick_side,
+        )
+        current_turn = eval_res.get("current_turn")
+        if eval_res.get("is_complete") or current_turn is None:
+            raise ValueError("Draft is already complete")
+
+        act_side = current_turn["side"]
+        act_type = current_turn["action"]
+        acting_team_id = blue_team_id if act_side == "blue" else red_team_id
+        team = self.teams[acting_team_id]
+        if acting_team_id not in self._ai_habits_cache:
+            tendencies = self.get_team_dossier(acting_team_id, season="all").get("draft_tendencies", {})
+            self._ai_habits_cache[acting_team_id] = {
+                key: {item["champion"]: float(item.get("pct", 0.0)) for item in tendencies.get(key, [])}
+                for key in ("bans_by", "b1_first_picks", "r12_response_picks")
+            }
+        habits = self._ai_habits_cache[acting_team_id]
+
+        unavailable = set(fearless_locked) | set(blue_bans) | set(red_bans)
+        unavailable.update(pick.get("champion", "") for pick in blue_picks + red_picks)
+        legal_recommendations = [
+            rec for rec in eval_res.get("recommendations", [])
+            if rec.get("champion") in self.champions and rec.get("champion") not in unavailable
+        ]
+
+        habit_key = None
+        if act_type == "ban":
+            habit_key = "bans_by"
+        elif act_type == "pick" and (
+            current_turn.get("slot") in {"B1", "R1", "R2"} or current_turn.get("step", 21) <= 9
+        ):
+            habit_key = "b1_first_picks" if act_side == "blue" else "r12_response_picks"
+
+        ranked = []
+        for rec in legal_recommendations:
+            habit_pct = habits.get(habit_key, {}).get(rec["champion"], 0.0) if habit_key else 0.0
+            blended_score = float(rec.get("score", 0.0)) + (0.35 if act_type == "ban" else 0.30) * habit_pct
+            ranked.append((blended_score, rec))
+        ranked.sort(key=lambda item: (-item[0], item[1]["champion"], item[1].get("target_role", "")))
+
+        chosen = ranked[0][1] if ranked else None
+        if chosen is None:
+            if act_type == "pick":
+                side_picks = eval_res["blue_picks"] if act_side == "blue" else eval_res["red_picks"]
+                filled_roles = {pick["role"] for pick in side_picks}
+                open_role = next((role for role in ROLES if role not in filled_roles), None)
+                if open_role is None:
+                    raise ValueError("No open role remains for a pick")
+                candidates = [
+                    champion for champion in self.champions
+                    if champion not in unavailable and open_role in self.champ_roles.get(champion, [])
+                ]
+                candidates.sort(key=lambda champion: (
+                    -(self.champ_global[champion][0] + self.champ_bans[champion]), champion
+                ))
+                champion = candidates[0] if candidates else None
+                chosen = {"champion": champion, "target_role": open_role, "tags": [], "pinch_alert": False}
+            else:
+                candidates = [champion for champion in self.champions if champion not in unavailable]
+                candidates.sort(key=lambda champion: (
+                    -(self.champ_global[champion][0] + self.champ_bans[champion]), champion
+                ))
+                champion = candidates[0] if candidates else None
+                chosen = {"champion": champion, "target_role": "", "tags": [], "pinch_alert": False}
+            if not chosen.get("champion"):
+                raise ValueError("No legal champion remains")
+            rationale = "Legal fallback: highest-presence available champion"
+            if act_type == "pick":
+                rationale += f" for the open {chosen['target_role']} role"
+        else:
+            champion = chosen["champion"]
+            habit_pct = habits.get(habit_key, {}).get(champion, 0.0) if habit_key else 0.0
+            if habit_pct > 0:
+                habit_label = "historical ban" if act_type == "ban" else "historical opening pick"
+                rationale = f"{habit_pct:.1f}% {habit_label} tendency, balanced with the live draft recommendation"
+            else:
+                rationale = chosen.get("reason") or "Best legal live draft recommendation"
+
+        return {
+            "step": current_turn["step"],
+            "slot": current_turn["slot"],
+            "side": act_side,
+            "action": act_type,
+            "team_id": acting_team_id,
+            "team_name": team["name"],
+            "champion": chosen["champion"],
+            "role": chosen.get("target_role", "") if act_type == "pick" else "",
+            "rationale": rationale,
+            "pinch_alert": bool(chosen.get("pinch_alert", False)),
+            "tags": chosen.get("tags", []),
         }
 
     def generate_how_to_win(self, our_team_id: str, opp_team_id: str) -> dict[str, Any]:

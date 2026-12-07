@@ -638,6 +638,121 @@ def test_draft_evaluation_does_not_trust_client_roster_identity(client, engine):
     assert pick["player_name"] == engine.team_rosters["47351"]["MID"]["player_name"]
 
 
+@pytest.mark.parametrize(
+    ("first_pick_side", "step_index", "expected_action"),
+    [
+        ("blue", 0, "ban"),
+        ("red", 0, "ban"),
+        ("blue", 6, "pick"),
+        ("red", 6, "pick"),
+    ],
+)
+def test_ai_coach_move_is_legal_for_ban_and_pick_turns(
+    client, engine, first_pick_side, step_index, expected_action,
+):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    payload = {
+        "blue_team_id": "47351",
+        "red_team_id": opponent_id,
+        "first_pick_side": first_pick_side,
+        "fearless_locked": ["Yuumi"],
+        "blue_bans": ["Darius"],
+        "red_bans": ["Kalista"],
+        "blue_picks": [{"champion": "Azir", "role": "MID"}],
+        "red_picks": [{"champion": "Vi", "role": "JGL"}],
+        "step_index": step_index,
+    }
+    response = client.post("/api/draft/ai-move", json=payload)
+    assert response.status_code == 200, response.text
+    move = response.json()
+    turn = get_draft_sequence(first_pick_side)[step_index]
+    assert move["step"] == turn["step"]
+    assert move["slot"] == turn["slot"]
+    assert move["side"] == turn["side"]
+    assert move["action"] == expected_action == turn["action"]
+    assert move["team_id"] == (payload["blue_team_id"] if turn["side"] == "blue" else opponent_id)
+    assert move["champion"] in engine.champions
+    unavailable = set(payload["fearless_locked"] + payload["blue_bans"] + payload["red_bans"])
+    unavailable.update(pick["champion"] for pick in payload["blue_picks"] + payload["red_picks"])
+    assert move["champion"] not in unavailable
+    assert isinstance(move["rationale"], str) and move["rationale"].strip()
+    assert isinstance(move["pinch_alert"], bool)
+    assert isinstance(move["tags"], list)
+    if expected_action == "pick":
+        assert move["role"] in {"TOP", "JGL", "MID", "BOT", "SUP"}
+    else:
+        assert move["role"] == ""
+
+
+def test_ai_coach_move_rejects_complete_draft_and_identical_teams(client, engine):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    payload = {
+        "blue_team_id": "47351",
+        "red_team_id": opponent_id,
+        "step_index": 20,
+    }
+    assert client.post("/api/draft/ai-move", json=payload).status_code == 422
+    assert client.post(
+        "/api/draft/ai-move", json={**payload, "step_index": 0, "red_team_id": "47351"}
+    ).status_code == 422
+
+
+def test_ai_coach_move_uses_legal_role_fallback_when_recommendations_empty(engine, monkeypatch):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    monkeypatch.setattr(engine, "evaluate_draft_state", lambda **_: {
+        "current_turn": {"step": 7, "slot": "B1", "side": "blue", "action": "pick"},
+        "is_complete": False,
+        "blue_picks": [],
+        "red_picks": [],
+        "recommendations": [],
+    })
+    move = engine.choose_ai_coach_move(
+        blue_team_id="47351",
+        red_team_id=opponent_id,
+        game_number=1,
+        fearless_locked=["Azir"],
+        blue_bans=[],
+        red_bans=[],
+        blue_picks=[],
+        red_picks=[],
+        step_index=6,
+    )
+    assert move["action"] == "pick"
+    assert move["role"] in {"TOP", "JGL", "MID", "BOT", "SUP"}
+    assert move["champion"] != "Azir"
+    assert move["rationale"].startswith("Legal fallback")
+
+
+def test_ai_coach_ranking_blends_historical_ban_habits(engine, monkeypatch):
+    engine._ai_habits_cache.pop("47351", None)
+    monkeypatch.setattr(engine, "evaluate_draft_state", lambda **_: {
+        "current_turn": {"step": 1, "slot": "BB1", "side": "blue", "action": "ban"},
+        "is_complete": False,
+        "blue_picks": [],
+        "red_picks": [],
+        "recommendations": [
+            {"champion": "Azir", "score": 1.0, "tags": [], "pinch_alert": False},
+            {"champion": "Vi", "score": 1.0, "tags": [], "pinch_alert": False},
+        ],
+    })
+    monkeypatch.setattr(engine, "get_team_dossier", lambda *_args, **_kwargs: {
+        "draft_tendencies": {"bans_by": [{"champion": "Vi", "pct": 20.0}]},
+    })
+    move = engine.choose_ai_coach_move(
+        blue_team_id="47351",
+        red_team_id=engine.list_teams()[1]["team_id"],
+        game_number=1,
+        fearless_locked=[],
+        blue_bans=[],
+        red_bans=[],
+        blue_picks=[],
+        red_picks=[],
+        step_index=0,
+    )
+    assert move["champion"] == "Vi"
+    assert "20.0% historical ban tendency" in move["rationale"]
+
+
 def test_empty_patch_filter_is_zero_safe(client):
     response = client.get("/api/team/47351/dossier?season=2026&patch=99.99")
     assert response.status_code == 200

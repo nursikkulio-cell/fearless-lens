@@ -56,6 +56,9 @@ const state = {
   redTeamId: "",
   gameNumber: 1,
   firstPickSide: "blue",
+  sparMode: "manual",
+  stageClockEnabled: false,
+  aiCoachLog: [],
   // Per-game history: { 1: [...champs], 2: [...champs], ... }
   seriesLockedByGame: {},
   // Current game draft actions stack: [{step, side, action, champion, role}]
@@ -83,6 +86,14 @@ let briefRequest = 0;
 let draftActionPending = false;
 let lastBlueWinPct = null;
 let lastDraftRender = null;
+let aiTurnToken = 0;
+let aiTurnTimer = null;
+let aiMoveController = null;
+let stageClockTimer = null;
+let stageClockEndAt = 0;
+let aiTurnPaused = false;
+let demoLoadToken = 0;
+let replayLoadToken = 0;
 const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
@@ -165,11 +176,12 @@ document.addEventListener("click", (event) => {
 document.getElementById("championProfileClose").addEventListener("click", () => document.getElementById("championProfileDialog").close());
 document.getElementById("championProfileDialog").addEventListener("close", () => { profileRequest++; });
 
-async function apiPost(path, body) {
+async function apiPost(path, body, signal) {
   const r = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
@@ -203,6 +215,76 @@ function getCurrentDraftCollections() {
     }
   }
   return { blueBans, redBans, bluePicks, redPicks };
+}
+
+function buildDraftPayload() {
+  const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections();
+  return {
+    blue_team_id: state.blueTeamId,
+    red_team_id: state.redTeamId,
+    first_pick_side: state.firstPickSide,
+    game_number: state.gameNumber,
+    fearless_locked: getAllFearlessLocked(),
+    blue_bans: blueBans,
+    red_bans: redBans,
+    blue_picks: bluePicks,
+    red_picks: redPicks,
+    step_index: state.history.length,
+  };
+}
+
+function cancelDraftAutomation({ pauseAi = false } = {}) {
+  aiTurnToken++;
+  if (aiTurnTimer !== null) clearTimeout(aiTurnTimer);
+  aiTurnTimer = null;
+  if (stageClockTimer !== null) clearInterval(stageClockTimer);
+  stageClockTimer = null;
+  stageClockEndAt = 0;
+  if (aiMoveController) aiMoveController.abort();
+  aiMoveController = null;
+  const badge = document.getElementById("stageClockBadge");
+  if (badge) {
+    badge.textContent = "";
+    badge.className = "stage-clock-badge";
+  }
+  if (pauseAi) aiTurnPaused = true;
+}
+
+function isAiTurn(side) {
+  return (state.sparMode === "coach-blue" && side === "red") ||
+    (state.sparMode === "coach-red" && side === "blue");
+}
+
+function updateSparControls() {
+  document.querySelectorAll("#sparModePills .pill").forEach((button) => {
+    const active = button.dataset.sparmode === state.sparMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  const clockButton = document.getElementById("stageClockToggle");
+  if (clockButton) {
+    clockButton.classList.toggle("active", state.stageClockEnabled);
+    clockButton.setAttribute("aria-pressed", String(state.stageClockEnabled));
+  }
+}
+
+function renderAiCoachLog() {
+  const log = document.getElementById("aiCoachLog");
+  if (!log) return;
+  log.innerHTML = state.aiCoachLog.length
+    ? `<div class="ai-coach-log-title">Live AI Coach Log</div>${state.aiCoachLog.slice(0, 8).map((entry) => `
+        <div class="ai-coach-log-entry">
+          <span class="ai-coach-log-side ${entry.side === "red" ? "red" : ""}">${escapeHtml(entry.slot)} · ${escapeHtml(String(entry.side || "").toUpperCase())}</span>
+          <span class="ai-coach-log-move">${escapeHtml(entry.team_name)} ${entry.source === "clock" ? "" : "AI "}${escapeHtml(entry.action)} ${escapeHtml(entry.champion)}</span>
+          <span class="ai-coach-log-rationale">${escapeHtml(entry.rationale)}</span>
+        </div>`).join("")}`
+    : "";
+}
+
+function appendCoachLog(entry) {
+  state.aiCoachLog.unshift(entry);
+  state.aiCoachLog = state.aiCoachLog.slice(0, 8);
+  renderAiCoachLog();
 }
 
 function teamById(tid) {
@@ -411,6 +493,10 @@ async function loadSavedScenario(id) {
     renderSavedScenarios();
     return;
   }
+  cancelDraftAutomation();
+  aiTurnPaused = false;
+  state.aiCoachLog = [];
+  state.lastEval = null;
   state.blueTeamId = scenario.blueTeamId;
   state.redTeamId = scenario.redTeamId;
   state.gameNumber = scenario.gameNumber;
@@ -487,25 +573,115 @@ async function importScenariosFile(file) {
 /* ==================== DRAFT WAR ROOM ==================== */
 
 async function evaluateAndRenderDraft() {
+  cancelDraftAutomation();
   const request = ++draftEvalRequest;
-  const { blueBans, redBans, bluePicks, redPicks } = getCurrentDraftCollections();
-  const locked = getAllFearlessLocked();
-
-  const res = await apiPost("/api/draft/evaluate", {
-    blue_team_id: state.blueTeamId,
-    red_team_id: state.redTeamId,
-    first_pick_side: state.firstPickSide,
-    game_number: state.gameNumber,
-    fearless_locked: locked,
-    blue_bans: blueBans,
-    red_bans: redBans,
-    blue_picks: bluePicks,
-    red_picks: redPicks,
-    step_index: state.history.length,
-  });
+  const res = await apiPost("/api/draft/evaluate", buildDraftPayload());
   if (request !== draftEvalRequest) return;
   state.lastEval = res;
   renderDraftUI(res);
+}
+
+function updateStageClockBadge(remaining) {
+  const badge = document.getElementById("stageClockBadge");
+  if (!badge) return;
+  badge.textContent = `⏱ ${remaining}s`;
+  badge.className = `stage-clock-badge active${remaining <= 5 ? " critical" : remaining <= 10 ? " warning" : ""}`;
+}
+
+function scheduleDraftAutomation(ev) {
+  cancelDraftAutomation();
+  if (!ev || ev.is_complete || !ev.current_turn || !state.stageClockEnabled && state.sparMode === "manual") return;
+  if (!document.getElementById("tab-draft").classList.contains("active")) return;
+  if (Number(ev.step_index) !== state.history.length) return;
+
+  const turn = ev.current_turn;
+  if (isAiTurn(turn.side)) {
+    if (aiTurnPaused) return;
+    const enemy = teamById(turn.side === "blue" ? state.blueTeamId : state.redTeamId)?.name || `${turn.side} side`;
+    document.getElementById("advisorSub").textContent = `${enemy} AI Coach is thinking…`;
+    document.getElementById("recommendationsList").innerHTML = `<div class="ai-thinking-banner">🤖 ${escapeHtml(enemy)} AI Coach is thinking…</div>`;
+    const token = aiTurnToken;
+    aiTurnTimer = setTimeout(async () => {
+      if (token !== aiTurnToken || !document.getElementById("tab-draft").classList.contains("active")) return;
+      const controller = new AbortController();
+      aiMoveController = controller;
+      try {
+        const move = await apiPost("/api/draft/ai-move", buildDraftPayload(), controller.signal);
+        if (token !== aiTurnToken || state.history.length !== Number(ev.step_index) ||
+            !document.getElementById("tab-draft").classList.contains("active")) return;
+        const activeTurn = getActiveDraftSequence()[state.history.length];
+        if (!activeTurn || move.step !== activeTurn.step || move.side !== activeTurn.side || move.action !== activeTurn.action) return;
+        const logEntry = {
+          step: move.step,
+          slot: move.slot,
+          side: move.side,
+          action: move.action === "ban" ? "banned" : "picked",
+          champion: move.champion,
+          team_name: move.team_name,
+          rationale: move.rationale,
+          source: "ai",
+        };
+        const applied = await applyDraftAction(move.champion, move.role);
+        if (applied) appendCoachLog(logEntry);
+        else if (token === aiTurnToken) {
+          aiTurnPaused = true;
+          if (state.lastEval) renderDraftUI(state.lastEval);
+        }
+      } catch (error) {
+        if (error.name === "AbortError" || token !== aiTurnToken) return;
+        aiTurnPaused = true;
+        renderDraftUI(ev);
+        document.getElementById("advisorSub").textContent = "AI Coach unavailable — choose a recommendation manually.";
+      } finally {
+        if (aiMoveController === controller) aiMoveController = null;
+      }
+    }, 650);
+    return;
+  }
+
+  if (!state.stageClockEnabled) return;
+  const badge = document.getElementById("stageClockBadge");
+  const token = aiTurnToken;
+  stageClockEndAt = Date.now() + 30000;
+  const tick = () => {
+    if (token !== aiTurnToken || state.lastEval !== ev || state.history.length !== Number(ev.step_index) ||
+        !document.getElementById("tab-draft").classList.contains("active")) return;
+    const remaining = Math.max(0, Math.ceil((stageClockEndAt - Date.now()) / 1000));
+    if (remaining > 0) {
+      updateStageClockBadge(remaining);
+      return;
+    }
+    if (draftActionPending) {
+      stageClockEndAt = Date.now() + 100;
+      updateStageClockBadge(1);
+      return;
+    }
+    if (stageClockTimer !== null) clearInterval(stageClockTimer);
+    stageClockTimer = null;
+    if (badge) {
+      badge.textContent = "";
+      badge.className = "stage-clock-badge";
+    }
+    const rec = state.lastEval?.recommendations?.[0];
+    if (!rec) return;
+    const logEntry = {
+      step: turn.step,
+      slot: turn.slot,
+      side: turn.side,
+      action: turn.action === "ban" ? "banned" : "picked",
+      champion: rec.champion,
+      team_name: "Shot clock",
+      rationale: `Shot clock expired — auto-locked ${rec.champion}`,
+      source: "clock",
+    };
+    void applyDraftAction(rec.champion, rec.target_role || "").then((applied) => {
+      if (applied) appendCoachLog(logEntry);
+    });
+  };
+  tick();
+  if (state.lastEval === ev && state.history.length === Number(ev.step_index)) {
+    stageClockTimer = setInterval(tick, 250);
+  }
 }
 
 function synchronizeResolvedPickRoles(side) {
@@ -575,6 +751,7 @@ function renderDraftUI(ev) {
   document.getElementById("pinchBlueTitle").textContent = `${blueTeam?.name || "Blue"} Pool Health`;
   document.getElementById("pinchRedTitle").textContent = `${redTeam?.name || "Red"} Pool Health`;
   updateFirstPickControls();
+  document.getElementById("advisorSub").textContent = "Click any recommendation to execute the turn";
 
   const pred = ev.prediction;
   document.getElementById("wbBlueElo").textContent = `Elo ${pred.blue_elo}`;
@@ -849,6 +1026,9 @@ function renderDraftUI(ev) {
     context: renderContext,
     history: state.history.map(({ step, side, action, champion }) => ({ step, side, action, champion })),
   };
+  updateSparControls();
+  renderAiCoachLog();
+  scheduleDraftAutomation(ev);
 }
 
 async function addManualFearlessLock() {
@@ -914,12 +1094,14 @@ function renderChampGrid() {
 }
 
 async function applyDraftAction(champion, roleHint = "") {
-  if (draftActionPending || state.history.length >= 20) return;
+  if (draftActionPending || state.history.length >= 20) return false;
   const turn = getActiveDraftSequence()[state.history.length];
   const knownChampion = state.bootstrap?.champions?.some((item) => item.name === champion);
   if (!turn || state.lastEval?.current_turn?.step !== turn.step || !knownChampion ||
-      getAllFearlessLocked().includes(champion) || state.history.some((item) => item.champion === champion)) return;
-  if (turn.action === "pick" && roleHint && !(state.bootstrap?.roles || []).includes(roleHint)) return;
+      getAllFearlessLocked().includes(champion) || state.history.some((item) => item.champion === champion)) return false;
+  if (turn.action === "pick" && roleHint && !(state.bootstrap?.roles || []).includes(roleHint)) return false;
+  cancelDraftAutomation();
+  aiTurnPaused = false;
   draftActionPending = true;
   const action = {
     step: turn.step,
@@ -928,17 +1110,24 @@ async function applyDraftAction(champion, roleHint = "") {
     champion,
     role: turn.action === "pick" ? roleHint : "",
   };
+  let actionApplied = true;
   state.history.push(action);
   try {
     await evaluateAndRenderDraft();
   } catch (error) {
+    actionApplied = false;
     if (state.history[state.history.length - 1] === action) {
       state.history.pop();
+      state.aiCoachLog = state.aiCoachLog.filter((entry) => Number(entry.step) !== action.step);
+      renderAiCoachLog();
+      aiTurnPaused = true;
+      if (state.lastEval) renderDraftUI(state.lastEval);
       document.getElementById("liveDemoStatus").textContent = "Draft action was not evaluated. Please try again.";
     }
   } finally {
     draftActionPending = false;
   }
+  return actionApplied;
 }
 
 /* ==================== MACRO SCOUTING & SUMMONER'S RIFT MAP ==================== */
@@ -1454,6 +1643,11 @@ async function loadAndRenderAudit(seriesId = "", gameNumber = null) {
 }
 
 function activateTab(tabName) {
+  if (tabName !== "draft") {
+    cancelDraftAutomation();
+    demoLoadToken++;
+    replayLoadToken++;
+  }
   document.querySelectorAll(".nav-tab").forEach((tab) => {
     const active = tab.dataset.tab === tabName;
     tab.classList.toggle("active", active);
@@ -1463,6 +1657,9 @@ function activateTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
+  if (tabName === "draft" && state.lastEval && Number(state.lastEval.step_index) === state.history.length) {
+    scheduleDraftAutomation(state.lastEval);
+  }
 }
 
 async function openDraftAuditForMatch(button) {
@@ -1681,6 +1878,10 @@ function renderAuditSelectedGame() {
 
 async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = state.auditGameIdx) {
   if (!d) return;
+  cancelDraftAutomation();
+  aiTurnPaused = false;
+  state.aiCoachLog = [];
+  state.lastEval = null;
   const g = d.games[gameIndex];
   const firstStep = g.timeline.find((step) => step.step === 1);
 
@@ -1721,7 +1922,12 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
 async function loadC9Demo() {
   const button = document.getElementById("liveDemoBtn");
   if (button.disabled) return;
-  const previousDraftRequest = draftEvalRequest;
+  cancelDraftAutomation();
+  aiTurnPaused = false;
+  state.aiCoachLog = [];
+  renderAiCoachLog();
+  const loadToken = ++demoLoadToken;
+  const previousDraftRequest = ++draftEvalRequest;
   const status = document.getElementById("liveDemoStatus");
   const defaultLabel = "⚡ C9 G4 Demo";
   button.disabled = true;
@@ -1751,7 +1957,7 @@ async function loadC9Demo() {
     }
     if (gameIndex < 0) throw new Error("The selected series has no Game 4 audit.");
 
-    if (draftEvalRequest !== previousDraftRequest || !document.getElementById("tab-draft").classList.contains("active")) {
+    if (loadToken !== demoLoadToken || draftEvalRequest !== previousDraftRequest || !document.getElementById("tab-draft").classList.contains("active")) {
       status.textContent = "Demo cancelled; your current selection was kept.";
       return;
     }
@@ -1768,12 +1974,19 @@ async function loadC9Demo() {
 }
 
 async function loadSelectedReplay() {
+  cancelDraftAutomation();
+  const loadToken = ++replayLoadToken;
+  const draftRequest = ++draftEvalRequest;
+  state.lastEval = null;
   const sid = document.getElementById("replaySelect").value;
   if (!sid) return;
   const rep = await apiGet(`/api/series/${sid}`);
-  if (!rep.games.length) return;
+  if (loadToken !== replayLoadToken || draftRequest !== draftEvalRequest || !rep.games.length) return;
 
   // Load into the final game of the series so coaches immediately see real Fearless lockouts!
+  state.aiCoachLog = [];
+  state.lastEval = null;
+  aiTurnPaused = false;
   const targetGame = rep.games[rep.games.length - 1];
   state.blueTeamId = targetGame.blue_team_id;
   state.redTeamId = targetGame.red_team_id;
@@ -1872,6 +2085,9 @@ async function init() {
       bSel.value = state.blueTeamId;
       return;
     }
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     state.blueTeamId = bSel.value;
     await evaluateAndRenderDraft();
     if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
@@ -1881,6 +2097,9 @@ async function init() {
       rSel.value = state.redTeamId;
       return;
     }
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     state.redTeamId = rSel.value;
     state.scoutTeamId = rSel.value;
     state.scoutPatch = "all";
@@ -1890,6 +2109,9 @@ async function init() {
     if (document.getElementById("tab-brief").classList.contains("active")) await loadAndRenderBrief();
   });
   document.getElementById("swapTeamsBtn").addEventListener("click", async () => {
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     const tmp = state.blueTeamId;
     state.blueTeamId = state.redTeamId;
     state.redTeamId = tmp;
@@ -1909,6 +2131,9 @@ async function init() {
       const nextSide = button.dataset.firstpick;
       if (!["blue", "red"].includes(nextSide) || nextSide === state.firstPickSide) return;
       if (state.history.length && !window.confirm("Changing first pick order clears the current game's draft actions. Prior-game Fearless lockouts will be kept. Continue?")) return;
+      cancelDraftAutomation();
+      aiTurnPaused = false;
+      state.aiCoachLog = [];
       if (state.history.length) state.history = [];
       state.firstPickSide = nextSide;
       updateFirstPickControls();
@@ -1917,12 +2142,18 @@ async function init() {
   });
   document.querySelectorAll("#gamePills .pill").forEach((p) => {
     p.addEventListener("click", async () => {
+      cancelDraftAutomation();
+      aiTurnPaused = false;
+      state.aiCoachLog = [];
       state.gameNumber = Number(p.dataset.game);
       state.history = [];
       await evaluateAndRenderDraft();
     });
   });
   document.getElementById("lockGameBtn").addEventListener("click", async () => {
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     const { bluePicks, redPicks } = getCurrentDraftCollections();
     const picked = [...bluePicks.map((p) => p.champion), ...redPicks.map((p) => p.champion)];
     if (picked.length > 0) {
@@ -1935,15 +2166,24 @@ async function init() {
   document.getElementById("liveDemoBtn").addEventListener("click", loadC9Demo);
   document.getElementById("loadReplayBtn").addEventListener("click", loadSelectedReplay);
   document.getElementById("undoStepBtn").addEventListener("click", async () => {
-    state.history.pop();
+    cancelDraftAutomation({ pauseAi: true });
+    const removed = state.history.pop();
+    if (removed) state.aiCoachLog = state.aiCoachLog.filter((entry) => Number(entry.step) < removed.step);
+    renderAiCoachLog();
     await evaluateAndRenderDraft();
   });
   document.getElementById("resetDraftBtn").addEventListener("click", async () => {
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     state.history = [];
     resetDraftRenderBaseline();
     await evaluateAndRenderDraft();
   });
   document.getElementById("resetSeriesBtn").addEventListener("click", async () => {
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    state.aiCoachLog = [];
     state.gameNumber = 1;
     state.firstPickSide = "blue";
     state.seriesLockedByGame = {};
@@ -1953,8 +2193,28 @@ async function init() {
     await evaluateAndRenderDraft();
   });
   document.getElementById("clearLockoutsBtn").addEventListener("click", async () => {
+    cancelDraftAutomation();
     state.seriesLockedByGame = {};
     await evaluateAndRenderDraft();
+  });
+  document.querySelectorAll("#sparModePills .pill").forEach((button) => {
+    button.addEventListener("click", () => {
+      const nextMode = button.dataset.sparmode;
+      if (!["manual", "coach-blue", "coach-red"].includes(nextMode) || nextMode === state.sparMode) return;
+      cancelDraftAutomation();
+      aiTurnPaused = false;
+      state.sparMode = nextMode;
+      updateSparControls();
+      if (state.lastEval) renderDraftUI(state.lastEval);
+      else void evaluateAndRenderDraft();
+    });
+  });
+  document.getElementById("stageClockToggle").addEventListener("click", () => {
+    cancelDraftAutomation();
+    state.stageClockEnabled = !state.stageClockEnabled;
+    updateSparControls();
+    if (state.lastEval) renderDraftUI(state.lastEval);
+    else void evaluateAndRenderDraft();
   });
   document.getElementById("addManualLockBtn").addEventListener("click", addManualFearlessLock);
   document.getElementById("manualLockInput").addEventListener("keydown", async (event) => {

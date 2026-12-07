@@ -160,6 +160,16 @@ In **PyCharm 2026.3 + JetBrains Air**, we extended our streaming 1-pass `zstanda
 
 ---
 
+### Case Study #10: Live Stage Simulator — `⚔️ Spar vs Enemy AI Coach` + `30s Stage Shot Clock`
+
+Real pro staffs rehearse Fearless drafts under stage pressure—**30 seconds per turn** against an opponent who punishes shallow pools. Using **PyCharm 2026.3 + JetBrains Air**, we added a deterministic, GRID-grounded opponent simulator (`POST /api/draft/ai-move`, `choose_ai_coach_move` with cached team draft habits, **34/34 pytest passing**):
+- **Opponent-Specific Draft Personality:** Blends live counterfactual EV with the opponent team's actual historical GRID ban rates (`bans_by`) and early openers (`b1_first_picks`, `r12_response_picks`) while strictly respecting Fearless lockouts and 2026 Red-First-Pick turn order.
+- **Stage Pressure UX:** Coaches toggle `⚔️ vs Red AI` / `⚔️ vs Blue AI` and `⏱ 30s Clock`. In live browser verification on Game 4 (`LYON vs Cloud9 Kia`), **Cloud9 Kia AI** automatically executed consecutive `R4` (`Bard` · Vulcan) and `R5` (`Kalista` · Tactical—saving Tactical's sole remaining proven Fearless pick!), logged every move's rationale in `LIVE AI COACH LOG`, and reset the 30-second countdown cleanly with 0 console errors.
+
+![FearlessLens Live Stage Simulator sparring against Cloud9 Kia AI under the 30s Stage Shot Clock](docs/images/ai_coach_sparring.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -171,6 +181,6 @@ In **PyCharm 2026.3 + JetBrains Air**, we extended our streaming 1-pass `zstanda
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 27 automated backend/API/ML/security/telemetry regression tests verified inside PyCharm & JetBrains Air.
+- `tests/test_engine.py` — 34 automated backend/API/ML/security/telemetry/AI-coach regression tests verified inside PyCharm & JetBrains Air.
 - `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.
