@@ -31,6 +31,12 @@ function champImgUrl(name) {
   return `https://ddragon.leagueoflegends.com/cdn/${DDRAGON_VER}/img/champion/${key}.png`;
 }
 
+function champSplashUrl(name) {
+  if (!name) return "";
+  const key = CHAMP_KEY_MAP[name] || name.replace(/[^A-Za-z0-9]/g, "");
+  return `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${key}_0.jpg`;
+}
+
 function champInitials(name) {
   if (!name) return "?";
   const parts = name.split(/[\s']+/).filter(Boolean);
@@ -74,6 +80,8 @@ let scoutRequest = 0;
 let auditRequest = 0;
 let draftEvalRequest = 0;
 let briefRequest = 0;
+let lastBlueWinPct = null;
+let lastDraftRender = null;
 const PLAYBOOK_STORAGE_KEY = "fearlessLens.scenarios.v1";
 
 // Preload official Summoner's Rift minimap from Riot Data Dragon
@@ -387,6 +395,7 @@ async function loadSavedScenario(id) {
   state.firstPickSide = scenario.firstPickSide || "blue";
   state.seriesLockedByGame = cloneDraftData(scenario.seriesLockedByGame);
   state.history = cloneDraftData(scenario.history);
+  resetDraftRenderBaseline();
   document.getElementById("blueTeamSelect").value = state.blueTeamId;
   document.getElementById("redTeamSelect").value = state.redTeamId;
   updateFirstPickControls();
@@ -511,9 +520,31 @@ async function handleFlexRoleChange(event) {
   await evaluateAndRenderDraft();
 }
 
+function resetDraftRenderBaseline() {
+  lastBlueWinPct = null;
+  lastDraftRender = null;
+  const badge = document.getElementById("wbDeltaBadge");
+  if (badge) {
+    badge.textContent = "";
+    badge.className = "wb-delta";
+  }
+}
+
 function renderDraftUI(ev) {
   const blueTeam = teamById(state.blueTeamId);
   const redTeam = teamById(state.redTeamId);
+  const renderContext = `${state.blueTeamId}|${state.redTeamId}|${state.gameNumber}|${state.firstPickSide}`;
+  const previousRender = lastDraftRender;
+  const historyExtendedByOne = Boolean(
+    previousRender && previousRender.context === renderContext &&
+    state.history.length === previousRender.history.length + 1 &&
+    previousRender.history.every((item, index) => {
+      const current = state.history[index];
+      return current && item.step === current.step && item.side === current.side &&
+        item.action === current.action && item.champion === current.champion;
+    })
+  );
+  const justAddedAction = historyExtendedByOne ? state.history[state.history.length - 1] : null;
 
   document.getElementById("wbBlueName").textContent = blueTeam?.name || "Blue";
   document.getElementById("wbRedName").textContent = redTeam?.name || "Red";
@@ -530,6 +561,18 @@ function renderDraftUI(ev) {
   document.getElementById("wbRedPct").textContent = `${pred.red_win_pct}%`;
   document.getElementById("wbBlueFill").style.width = `${pred.blue_win_pct}%`;
 
+  const blueWinPct = Number(pred.blue_win_pct);
+  const deltaBadge = document.getElementById("wbDeltaBadge");
+  const delta = lastBlueWinPct === null ? null : Number((blueWinPct - lastBlueWinPct).toFixed(1));
+  if (historyExtendedByOne && delta !== null && Math.abs(delta) >= 0.1) {
+    deltaBadge.textContent = `Blue ${delta > 0 ? "+" : ""}${delta.toFixed(1)} pp`;
+    deltaBadge.className = `wb-delta ${delta > 0 ? "positive" : "negative"}`;
+  } else {
+    deltaBadge.textContent = "";
+    deltaBadge.className = "wb-delta";
+  }
+  lastBlueWinPct = blueWinPct;
+
   const turnPill = document.getElementById("activeTurnPill");
   if (ev.is_complete) {
     turnPill.textContent = `GAME ${ev.game_number} DRAFT COMPLETE`;
@@ -539,6 +582,29 @@ function renderDraftUI(ev) {
     turnPill.textContent = `STEP ${t.step}/20 · ${t.side.toUpperCase()} ${t.action.toUpperCase()} (${t.slot})`;
     turnPill.className = `turn-pill ${t.side === "red" ? "red-turn" : ""}`;
   }
+
+  const phaseStrip = document.getElementById("draftPhaseStrip");
+  const sequence = getActiveDraftSequence();
+  const phases = [
+    { label: "BAN P1", from: 1, to: 6 },
+    { label: "PICK P1", from: 7, to: 12 },
+    { label: "BAN P2", from: 13, to: 16 },
+    { label: "PICK P2", from: 17, to: 20 },
+  ];
+  phaseStrip.innerHTML = phases.map((phase) => {
+    const turns = sequence.filter((turn) => turn.step >= phase.from && turn.step <= phase.to);
+    const pips = turns.map((turn) => {
+      const completed = state.history.find((item) => Number(item.step) === Number(turn.step));
+      const isCurrent = !completed && Number(ev.current_turn?.step) === Number(turn.step);
+      const actionType = completed?.action || turn.action;
+      const tooltip = completed
+        ? `Step ${turn.step} · ${completed.side.toUpperCase()} ${actionType.toUpperCase()}: ${completed.champion}`
+        : `Step ${turn.step} · ${turn.side.toUpperCase()} ${turn.action.toUpperCase()}${turn.slot ? ` (${turn.slot})` : ""}`;
+      const pipClass = completed ? `completed ${completed.side}` : isCurrent ? "current" : "upcoming";
+      return `<span class="draft-step-pip ${pipClass}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">${turn.step}</span>`;
+    }).join("");
+    return `<div class="draft-phase-group ${turns.length === 4 ? "four-step" : "six-step"}"><span class="draft-phase-label">${phase.label}</span><div class="draft-phase-pips">${pips}</div></div>`;
+  }).join("");
 
   // Factor attribution pills
   const labels = {
@@ -576,7 +642,8 @@ function renderDraftUI(ev) {
       const c = bans[i];
       const isActive = activeTurn && activeTurn.side === side && activeTurn.action === "ban" && i === bans.length;
       if (c) {
-        html += `<div class="ban-slot filled"><img src="${champImgUrl(c)}" alt="${c}" onerror="this.remove();" /><span class="ban-x">×</span><span class="ban-lbl">${c}</span></div>`;
+        const justLocked = justAddedAction?.action === "ban" && justAddedAction.side === side && i === bans.length - 1;
+        html += `<div class="ban-slot filled ${justLocked ? "just-locked" : ""}"><img src="${champImgUrl(c)}" alt="${escapeHtml(c)}" onerror="this.remove();" /><span class="ban-x">×</span><span class="ban-lbl">${escapeHtml(c)}</span></div>`;
       } else {
         html += `<div class="ban-slot ${isActive ? "active-slot" : ""}">B${i + 1}</div>`;
       }
@@ -596,9 +663,11 @@ function renderDraftUI(ev) {
       const isActive = activeTurn && activeTurn.side === side && activeTurn.action === "pick" && i === picks.length;
       if (p) {
         const roleOptions = roles.map((role) => `<option value="${escapeHtml(role)}" ${role === p.role ? "selected" : ""}>${escapeHtml(role)}</option>`).join("");
+        const justLocked = justAddedAction?.action === "pick" && justAddedAction.side === side && i === picks.length - 1;
         html += `
-          <div class="pick-slot">
-            ${renderAvatarHtml(p.champion)}
+          <div class="pick-slot filled ${justLocked ? "just-locked" : ""}">
+            <img class="pick-splash" src="${champSplashUrl(p.champion)}" alt="" loading="lazy" onerror="this.remove();" />
+            <div class="pick-scrim"></div>
             <div class="pick-info">
               <div class="pick-role-row">
                 <span class="pick-champ-name">${escapeHtml(p.champion)}</span>
@@ -753,6 +822,11 @@ function renderDraftUI(ev) {
       )
       .join("");
   }
+
+  lastDraftRender = {
+    context: renderContext,
+    history: state.history.map(({ step, side, action, champion }) => ({ step, side, action, champion })),
+  };
 }
 
 async function addManualFearlessLock() {
@@ -1514,6 +1588,7 @@ async function forkAuditAtStep(targetStep) {
       champion: t.champion,
       role: t.role || "",
     }));
+  resetDraftRenderBaseline();
 
   // Switch active tab to Fearless War Room
   document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "draft"));
@@ -1523,6 +1598,52 @@ async function forkAuditAtStep(targetStep) {
 }
 
 /* ==================== SERIES REPLAY LOADER ==================== */
+
+async function loadC9Demo() {
+  const button = document.getElementById("liveDemoBtn");
+  const status = document.getElementById("liveDemoStatus");
+  const defaultLabel = "⚡ C9 G4 Demo";
+  button.disabled = true;
+  button.textContent = "Loading Demo…";
+  status.className = "live-demo-status";
+  status.textContent = "Loading Game 4 audit…";
+
+  try {
+    let seriesId = "3000378";
+    let auditData = null;
+    let gameIndex = -1;
+    try {
+      auditData = await apiGet(`/api/series/${seriesId}/audit`);
+      gameIndex = auditData.games.findIndex((game) => Number(game.game_number) === 4);
+    } catch (error) {
+      auditData = null;
+    }
+
+    if (!auditData || gameIndex < 0) {
+      const fallback = (state.bootstrap?.featured_series || []).find(
+        (series) => String(series.series_id) !== seriesId && Number(series.games_count) >= 4
+      );
+      if (!fallback) throw new Error("No featured series with at least four games is available.");
+      seriesId = String(fallback.series_id);
+      auditData = await apiGet(`/api/series/${encodeURIComponent(seriesId)}/audit`);
+      gameIndex = auditData.games.findIndex((game) => Number(game.game_number) === 4);
+    }
+    if (gameIndex < 0) throw new Error("The selected series has no Game 4 audit.");
+
+    state.auditData = auditData;
+    state.auditGameIdx = gameIndex;
+    resetDraftRenderBaseline();
+    await forkAuditAtStep(13);
+    const lockCount = Object.values(state.seriesLockedByGame).reduce((total, champions) => total + champions.length, 0);
+    status.textContent = `Game 4 loaded · ${lockCount} Fearless locks · First pick: ${state.firstPickSide.toUpperCase()}.`;
+  } catch (error) {
+    status.className = "live-demo-status error";
+    status.textContent = `Demo unavailable: ${error.message || "audit could not be loaded"}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = defaultLabel;
+  }
+}
 
 async function loadSelectedReplay() {
   const sid = document.getElementById("replaySelect").value;
@@ -1547,6 +1668,7 @@ async function loadSelectedReplay() {
   }
   state.gameNumber = targetGame.game_number;
   state.history = []; // Ready to simulate the decider game draft with all prior games Fearless-locked!
+  resetDraftRenderBaseline();
   await evaluateAndRenderDraft();
 }
 
@@ -1670,6 +1792,7 @@ async function init() {
     state.history = [];
     await evaluateAndRenderDraft();
   });
+  document.getElementById("liveDemoBtn").addEventListener("click", loadC9Demo);
   document.getElementById("loadReplayBtn").addEventListener("click", loadSelectedReplay);
   document.getElementById("undoStepBtn").addEventListener("click", async () => {
     state.history.pop();
@@ -1677,6 +1800,7 @@ async function init() {
   });
   document.getElementById("resetDraftBtn").addEventListener("click", async () => {
     state.history = [];
+    resetDraftRenderBaseline();
     await evaluateAndRenderDraft();
   });
   document.getElementById("resetSeriesBtn").addEventListener("click", async () => {
@@ -1684,6 +1808,7 @@ async function init() {
     state.firstPickSide = "blue";
     state.seriesLockedByGame = {};
     state.history = [];
+    resetDraftRenderBaseline();
     updateFirstPickControls();
     await evaluateAndRenderDraft();
   });

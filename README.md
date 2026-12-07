@@ -15,6 +15,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
    - **Flex Role Swap on Pick Cards:** reassign or swap roles (`TOP/JGL/MID/BOT/SUP`) on any drafted champion to resolve flex-pick ambiguity—immediately rebinding roster players and recalculating ML Win Probability, Player Comfort, and Pool-Pinch Radar.
    - **Draft Playbook (Saved Scenarios & Coach Notes):** save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally (`localStorage`) with one-click **Load / Delete** and **Export / Import JSON** sharing.
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
+   - **Broadcast Splash Pick Cards & 20-Step Phase Timeline:** official Riot Splash Art horizontal banners (`156/156` verified HTTP 200) with directional contrast scrims, lock-in motion, live win-probability delta badge (`Blue +2.7 pp`), 20-step phase strip (`BAN P1 · PICK P1 · BAN P2 · PICK P2`), and one-click **`⚡ C9 G4 Demo`** button jumping straight into LCS Split 3 Game 4 with 30 Fearless lockouts.
    - **Pro BO5 Series Replay Loader:** jump straight into real 2026 BO5 decider games (e.g., LCS Split 3) with prior-game picks pre-locked.
 
 2. **Post-Series Draft Audit & Counterfactual Fork**
@@ -39,7 +40,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate). See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full AI-Powered Workflow Story, screenshots from PyCharm + Air/Junie, and verification walkthrough.
 
-![FearlessLens Hard Fearless War Room with Season 2026 First Selection Red-First-Pick](docs/images/war_room_first_selection.png)
+![FearlessLens Broadcast Esports War Room — 1-Click C9 Game 4 Fearless Demo](docs/images/broadcast_war_room_v2.png)
 
 ![FearlessLens Post-Series Draft Audit](docs/images/draft_audit_v2.png)
 

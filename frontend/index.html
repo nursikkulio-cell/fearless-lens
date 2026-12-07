@@ -67,6 +67,8 @@
             <button id="lockGameBtn" class="btn btn-gold" title="Move current picks into Fearless Lockout and advance to next game">
               Lock Picks &rarr; Next Game
             </button>
+            <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Jump into LCS Split 3 Game 4 with 30 Fearless lockouts, Red First Pick &amp; live Pool-Pinch">⚡ C9 G4 Demo</button>
+            <span id="liveDemoStatus" class="live-demo-status" role="status" aria-live="polite"></span>
           </div>
           <div class="toolbar-right">
             <div class="replay-box">
@@ -89,7 +91,10 @@
               <strong id="wbBluePct" class="big-pct">52.0%</strong>
             </div>
             <div class="winbar-center">
-              <div class="turn-pill" id="activeTurnPill">STEP 1 · BLUE BAN 1</div>
+              <div class="winbar-turn-row">
+                <div class="turn-pill" id="activeTurnPill">STEP 1 · BLUE BAN 1</div>
+                <span id="wbDeltaBadge" class="wb-delta"></span>
+              </div>
               <div class="model-tag" id="modelAccBadge">ML Walk-Forward 2026 Acc: —</div>
             </div>
             <div class="winbar-side red">
@@ -102,6 +107,7 @@
             <div id="wbBlueFill" class="winbar-fill-blue" style="width: 52%"></div>
             <div class="winbar-midline"></div>
           </div>
+          <div id="draftPhaseStrip" class="draft-phase-strip" aria-label="20-step draft progress"></div>
           <div class="factor-strip" id="factorStrip"></div>
         </div>
 

@@ -119,6 +119,19 @@ In a final PyCharm 2026.3 + **JetBrains Air / Junie** hardening sprint (**8 file
 
 ---
 
+### Case Study #7: Before / After Broadcast Esports UI Polish (Splash Pick Cards, 20-Step Phase Strip & 1-Click C9 Demo)
+
+With our backend and ML model locked in (`65.9%` out-of-sample accuracy, `17/17` tests), I used our final PyCharm 2026.3 + **JetBrains Air / Junie** sprint to elevate the War Room from a clean developer dashboard into an **LCS / LCK broadcast-grade coaching HUD** without adding clutter or breaking any DOM contracts:
+- **Pre-Flight Asset Check:** Verified all `156/156` GRID pro champions return HTTP `200` on official Riot Data Dragon Splash Art URLs (`splash/{Key}_0.jpg`), including 2026 releases `Yunara`, `Zaahen`, `Mel`, and `Ambessa`.
+- **What Junie Delivered (`3 files`, `+242/-4`, `17/17 pytest` green):** Horizontal **Broadcast Splash Pick Cards** (`B1–B5`, `R1–R5`) with `280ms` lock-in animation on newly added steps, a **20-step Phase Progress Strip** (`BAN P1 · PICK P1 · BAN P2 · PICK P2`) respecting Season 2026 Red-First-Pick order, a live **Win% Delta badge** (`Blue +2.7 pp`), `tabular-nums`, `prefers-reduced-motion`, and a one-click **`⚡ C9 G4 Demo`** button for judges.
+- **Human-in-the-Loop Visual Catch:** Inspecting the rendered screenshot revealed that mirroring `.red-board .pick-scrim` to `270deg` darkened the right side while Red-side champion/player names (`Taliyah / Loki`) are left-aligned—placing bright splash highlights directly behind white text. Switching `.red-board .pick-scrim` back to `90deg` immediately restored razor-sharp readability across all 6 splash banners.
+
+*After (Broadcast Splash Pick Cards + 20-Step Phase Strip + 1-Click `⚡ C9 G4 Demo` — compare with "Before" above):*
+
+![FearlessLens Broadcast War Room after Sprint 6 UI polish](docs/images/broadcast_war_room_v2.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
