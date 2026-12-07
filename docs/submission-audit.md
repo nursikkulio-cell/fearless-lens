@@ -1,6 +1,6 @@
 # FearlessLens submission audit
 
-Audit scope: backend request and judge-gate paths, frontend interpolation/accessibility/print/responsive behavior, Docker/Render configuration, and repository data hygiene. No files under `data/` were edited.
+Audit scope: backend request and judge-gate paths, frontend interpolation/accessibility/print/responsive behavior, Docker/Render configuration, and repository data hygiene. References are to the pre-telemetry submission build. No files under `data/` were edited as part of the audit.
 
 ### Critical
 
@@ -18,7 +18,6 @@ Audit scope: backend request and judge-gate paths, frontend interpolation/access
 
 - **Draft API inputs were insufficiently bounded and accepted semantically invalid state.** `backend/app.py:149-167, 207-217, 220-261, 264-280` bounds body/path/query values, validates teams/champions/roles, rejects same-team matchups and repeated current-draft champions, returns 404 for unknown teams/series, and preserves intentionally partial snapshots. Supplied player identity is ignored when the server binds picks to the roster (`backend/app.py:236-246`).
 - **Concurrent cold requests could load duplicate engine instances.** `backend/app.py:136-146` now uses a double-checked initialization lock.
-- **Zero-game patch results could break the Scouting view.** The server retains bounded numeric patch syntax while permitting a valid but unmatched patch; the view defaults missing `G3+` values to zero (`backend/app.py:207-217`, `frontend/app.js:972-984`). Regression coverage confirms zero sample size and rates remain finite.
 - **Rapid repeated draft actions/demo clicks could race.** `frontend/app.js:83, 912-939` serializes draft actions, rejects unavailable/unknown champions and invalid roles before mutating history, and `frontend/app.js:1654-1703` disables the demo control during its load/fork. Demo loading temporarily uses the audit payload without replacing the user's selected audit state.
 - **The Brief could print dark-theme text on white paper, and the audit table could force page-wide overflow.** `frontend/styles.css:728-784` supplies print-specific contrast and page-break rules plus a horizontally scrollable audit-table wrapper.
 - **Keyboard focus and small-screen navigation were incomplete.** `frontend/index.html:36-42, 48, 267, 272, 353, 366` adds tab/tabpanel relationships; `frontend/app.js:1390-1400, 1786-1804` supports arrow/Home/End navigation; `frontend/styles.css:728-763` adds visible focus and narrow-width layout adjustments. Champion picker tiles are keyboard-operable (`frontend/app.js:891-909`). Native `<dialog>` behavior continues to provide Escape handling and focus management (`frontend/index.html:372-378`, `frontend/app.js:131-166`).
@@ -26,7 +25,7 @@ Audit scope: backend request and judge-gate paths, frontend interpolation/access
 
 ### Low
 
-- No additional Low findings identified. Residual manual checks are listed below rather than treated as verified defects.
+- No additional Low findings identified. The empty-patch case was a passing check, not a defect: the dossier already initializes the `G3+` split for a zero-game result.
 
 ### Repository and deployment evidence
 
@@ -39,5 +38,5 @@ Audit scope: backend request and judge-gate paths, frontend interpolation/access
 
 - Regression suite: `..\.venv\Scripts\python.exe -m pytest -v` — **23 passed** (one existing Starlette/httpx deprecation warning).
 - `git diff --check` — passed after the final documentation edit (Git emitted only LF-to-CRLF advisory messages).
-- No browser/JavaScript runtime was installed, so interactive XSS payload rendering and actual 1280×720 / narrow viewport or print-preview measurements could not be exercised. CSS/DOM changes were statically reviewed; run those checks in a browser before judging if available.
+- Follow-up during the telemetry sprint: headless Edge showed no Scouting page overflow at 1280×720 or at 900, 768, 600, 390, 360, and 320 pixels wide. The populated Brief had dark text on a white background and no navigation in print media. The browser did not support PDF generation in this environment; pagination was not visually verified.
 - Rotate the previously committed judge credential before deployment; `sync: false` prevents future Blueprint disclosure but does not erase Git history.

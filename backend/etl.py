@@ -13,6 +13,7 @@ import json
 import math
 import os
 import pathlib
+import statistics
 import sys
 import time
 from typing import Any
@@ -39,6 +40,9 @@ SUPPORT_ITEMS = {
     "zaz'zak's realmspike",
 }
 PATH_BUCKETS = (90, 135, 180, 225, 270, 330)  # seconds 1:30 .. 5:30
+TimedPositions = dict[int, dict[str, tuple[float, float]]]
+SLAY_TYPES = {"player-completed-slayDragon": "dragon", "player-completed-slayVoidGrub": "grub"}
+PITS = {"dragon": (9866, 4414), "grub": (4950, 10400)}
 
 
 def resolve_data_dir(explicit: str | None = None) -> pathlib.Path:
@@ -208,6 +212,105 @@ def _parse_objectives(team: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _lane_macro(timed_pos: TimedPositions, by_role: dict[str, str], fountain: tuple[int, int]) -> dict[str, Any]:
+    credits = {"top": 0, "mid": 0, "bot": 0}
+    roam = roam_samples = 0
+    early_offsets = []
+    for bucket, positions in timed_pos.items():
+        if not 8 <= bucket <= 56:
+            continue
+        top, jgl, mid, bot, sup = (positions.get(by_role.get(role)) for role in ROLES)
+        if jgl is not None and math.dist(jgl, fountain) >= 2600:
+            # Either half of the duo can represent bot lane, but credit only one lane.
+            nearest, distance = None, math.inf
+            for lane, pt in (("top", top), ("mid", mid), ("bot", bot), ("bot", sup)):
+                if pt is not None:
+                    d = math.dist(jgl, pt)
+                    if d < distance:
+                        nearest, distance = lane, d
+            if nearest is not None and distance <= 3200:
+                credits[nearest] += 1
+
+        if bucket >= 12 and sup is not None and bot is not None:
+            if math.dist(sup, fountain) >= 2600 and math.dist(bot, fountain) >= 2600:
+                roam_samples += 1
+                if math.dist(sup, bot) > 3200 and (
+                    sup[1] - sup[0] > -2200
+                    or (mid is not None and math.dist(sup, mid) < 3500)
+                    or (jgl is not None and math.dist(sup, jgl) < 3200)
+                ):
+                    roam += 1
+
+        duo = bot if bot is not None else sup
+        if bucket <= 20 and duo is not None:
+            early_offsets.append(duo[1] - duo[0])
+
+    samples = sum(credits.values())
+    return {
+        "jungle_prox": {**{f"{lane}_pct": round(100 * n / samples, 1) if samples else 0
+                          for lane, n in credits.items()}, "samples": samples},
+        "support_roam_pct": round(100 * roam / roam_samples, 1) if roam_samples else None,
+        "support_roam_samples": roam_samples,
+        "lane_swap": statistics.median(early_offsets) > 1800 if len(early_offsets) >= 3 else None,
+    }
+
+
+def _compute_pro_macro(
+    timed_pos: TimedPositions,
+    gold_by_pid: dict[str, int] | None,
+    obj_slays: list[dict[str, Any]],
+    blue_roles: dict[str, str],
+    red_roles: dict[str, str],
+) -> tuple[dict[str, dict[str, Any]], dict[str, int | None]]:
+    """Reduce one game's PID-keyed 15s buckets, complete gold snapshot and slay times."""
+    blue = {role: pid for pid, role in blue_roles.items()}
+    red = {role: pid for pid, role in red_roles.items()}
+    macro = {
+        "blue": _lane_macro(timed_pos, blue, (400, 400)),
+        "red": _lane_macro(timed_pos, red, (14400, 14400)),
+    }
+    for team in macro.values():
+        team.update(gd15=None, setup_wins=0, setup_contests=0)
+
+    roster = blue_roles.keys() | red_roles.keys()
+    gd15_by_pid: dict[str, int | None] = dict.fromkeys(roster)
+    if (len(blue_roles) == len(red_roles) == 5 and len(roster) == 10 and gold_by_pid
+            and gold_by_pid.keys() == roster and all(g > 0 for g in gold_by_pid.values())):
+        lead = sum(gold_by_pid[p] for p in blue_roles) - sum(gold_by_pid[p] for p in red_roles)
+        macro["blue"]["gd15"], macro["red"]["gd15"] = lead, -lead
+        for role in blue.keys() & red.keys():
+            b, r = blue[role], red[role]
+            diff = gold_by_pid[b] - gold_by_pid[r]
+            gd15_by_pid[b], gd15_by_pid[r] = diff, -diff
+
+    last_grub = None
+    for slay in sorted(obj_slays, key=lambda s: s["t"]):
+        t, kind = slay["t"], slay["type"]
+        if kind == "grub":
+            same_contest = last_grub is not None and t - last_grub <= 45
+            last_grub = t
+            if same_contest:
+                continue
+        pit = PITS[kind]
+        balance = 0
+        observed = False
+        # Compare both sides over the same observed buckets; summing counts has
+        # the same winner as comparing averages with that common denominator.
+        for bucket in range(math.ceil((t - 60) / 15), (t - 15) // 15 + 1):
+            pos = timed_pos.get(bucket)
+            if not pos or len(roster) != 10 or not roster.issubset(pos):
+                continue
+            observed = True
+            balance += sum(math.dist(pos[p], pit) <= 3200 for p in blue_roles)
+            balance -= sum(math.dist(pos[p], pit) <= 3200 for p in red_roles)
+        if observed:
+            for team in macro.values():
+                team["setup_contests"] += 1
+            if balance:
+                macro["blue" if balance > 0 else "red"]["setup_wins"] += 1
+    return macro, gd15_by_pid
+
+
 def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]]) -> list[dict[str, Any]]:
     """Stream one .jsonl.zst LoL series file and return structured per-game dicts."""
     zst_path_str, series_meta, valid_games_meta = args
@@ -228,12 +331,13 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
     )
     # Early kill locations (0..840s): (session, game_id) -> list of {t, killer_team_side_or_id, x, y, victim_id}
     early_kills: dict[tuple[int, str], list[dict[str, Any]]] = collections.defaultdict(list)
+    timed_pos: dict[tuple[int, str], TimedPositions] = collections.defaultdict(dict)
+    gold15_snap: dict[tuple[int, str], tuple[int, dict[str, int]]] = {}
+    obj_slays: dict[tuple[int, str], list[dict[str, Any]]] = collections.defaultdict(list)
     # Track rolled back game IDs per session
     rolled_back: dict[int, set[str]] = collections.defaultdict(set)
 
-    # Track active game_id and latest known player positions/teams
-    cur_gid: str | None = None
-    cur_clock: int | None = None
+    last_clock: dict[tuple[int, str], int] = {}
     last_pos_sample_clk: dict[tuple[int, str], int] = {}
 
     with zstd.open(zst_path, "rt", encoding="utf-8") as fh:
@@ -243,8 +347,6 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
                 # Start of a new feed session
                 if any(ev.get("type") == "grid-started-feed" for ev in env.get("events", [])):
                     session_idx += 1
-                    cur_gid = None
-                    cur_clock = None
             if session_idx == 0:
                 session_idx = 1
 
@@ -273,15 +375,14 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
                 gid = str(g.get("id", ""))
                 if not gid or gid in rolled_back[session_idx]:
                     continue
-                cur_gid = gid
-
+                key = (session_idx, gid)
                 clk = (g.get("clock") or {}).get("currentSeconds")
                 if clk is not None:
-                    cur_clock = int(clk)
+                    last_clock[key] = int(clk)
+                cur_clock = last_clock.get(key)
 
                 # Record early positions (sampled at most once every 10s per game for speed!)
                 if cur_clock is not None and 60 <= cur_clock <= 540:
-                    key = (session_idx, gid)
                     prev_clk = last_pos_sample_clk.get(key, -999)
                     if cur_clock - prev_clk >= 10:
                         teams_in_g = g.get("teams") or []
@@ -303,6 +404,40 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
                                                 path_samples[key][pid][b] = (err, x, y)
                         if has_any_pos:
                             last_pos_sample_clk[key] = cur_clock
+
+                if cur_clock is not None and 120 <= cur_clock <= 1440:
+                    teams_in_g = g.get("teams") or []
+                    if teams_in_g:
+                        buckets = timed_pos[key]
+                        bucket = cur_clock // 15
+                        positions = buckets.get(bucket)
+                        if positions is None:
+                            positions = buckets[bucket] = {}
+                        if len(positions) < 10:
+                            for tm in teams_in_g:
+                                for pl in tm.get("players") or []:
+                                    pos = pl.get("position")
+                                    if not pos or pl.get("id") is None:
+                                        continue
+                                    pid = str(pl["id"])
+                                    if pid not in positions and pos.get("x") is not None and pos.get("y") is not None:
+                                        positions[pid] = (float(pos["x"]), float(pos["y"]))
+
+                        if 840 <= cur_clock <= 960:
+                            err = abs(cur_clock - 900)
+                            best = gold15_snap.get(key)
+                            if (best is None or err < best[0]) and len(teams_in_g) == 2 and all(
+                                len(tm.get("players") or []) == 5 for tm in teams_in_g
+                            ):
+                                gold = {
+                                    str(pl["id"]): int(pl.get("netWorth") or pl.get("totalMoneyEarned") or 0)
+                                    for tm in teams_in_g for pl in tm["players"] if pl.get("id") is not None
+                                }
+                                if len(gold) == 10 and min(gold.values()) > 0:
+                                    gold15_snap[key] = (err, gold)
+
+                if etype in SLAY_TYPES and cur_clock is not None and 0 < cur_clock <= 1440:
+                    obj_slays[key].append({"t": cur_clock, "type": SLAY_TYPES[etype]})
 
                 # Record early kills (0..840s = first 14 minutes)
                 if etype == "player-killed-player" and cur_clock is not None and 0 < cur_clock <= 840:
@@ -376,6 +511,11 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
             key = (s_idx, gid)
             blue_roles = _assign_roles(blue_t.get("players") or [], early_xy[key])
             red_roles = _assign_roles(red_t.get("players") or [], early_xy[key])
+            gold_snap = gold15_snap.get(key)
+            pro_macro, gd15_by_pid = _compute_pro_macro(
+                timed_pos.get(key, {}), gold_snap[1] if gold_snap else None,
+                obj_slays.get(key, []), blue_roles, red_roles,
+            )
 
             players_out = []
             jungler_paths: dict[str, Any] = {}
@@ -396,6 +536,7 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
                             "player_id": pid,
                             "player_name": pname,
                             "role": role,
+                            "gd15": gd15_by_pid.get(pid),
                             "champion": cname,
                             "kills": int(pl.get("kills", 0) or 0),
                             "deaths": int(pl.get("deaths", 0) or 0),
@@ -474,6 +615,7 @@ def parse_series_file(args: tuple[str, dict[str, Any], dict[str, dict[str, Any]]
                     "red_vspm": round(float(red_t.get("visionScorePerMinute", 0) or 0), 2),
                     "blue_obj": blue_obj,
                     "red_obj": red_obj,
+                    "pro_macro": pro_macro,
                     "draft_actions": draft_actions,
                     "players": players_out,
                     "jungler_paths": jungler_paths,

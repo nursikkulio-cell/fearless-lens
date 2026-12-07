@@ -478,6 +478,23 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 }
 .scout-patch-select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
+#proMacroCard { margin-bottom: 14px; }
+.pro-macro-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.pro-macro-panel { min-width: 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.pro-macro-panel h4 { margin-bottom: 8px; color: var(--blue); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pro-macro-metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 6px; padding: 4px 0; font-size: 12px; }
+.pro-macro-metric strong, .pro-macro-metric small { font-family: var(--font-mono); }
+.pro-macro-metric small { color: var(--muted); white-space: nowrap; }
+.pro-macro-track { grid-column: 1 / -1; position: relative; height: 6px; overflow: hidden; border-radius: 4px; background: var(--surface-3); }
+.pro-macro-track span { display: block; height: 100%; background: var(--blue); }
+.pro-macro-track.diverging::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--muted); }
+.pro-macro-track.diverging span { position: absolute; left: 50%; background: var(--green); }
+.pro-macro-track.diverging .behind { left: auto; right: 50%; background: var(--red); }
+.pro-macro-side { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.pro-macro-side strong { display: inline-block; padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); }
+.pro-macro-metric strong.ahead { color: var(--green); }
+.pro-macro-metric strong.behind { color: var(--red); }
+
 .scout-split { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; margin-bottom: 14px; }
 .map-body { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: start; }
 #riftCanvas {
@@ -503,7 +520,10 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 
 .roster-pools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
 .player-pool-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-.pool-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.pool-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 8px; }
+.gd15-pill { padding: 2px 6px; border-radius: 999px; color: var(--text); background: var(--surface-3); font: 11px var(--font-mono); white-space: nowrap; }
+.gd15-pill.ahead { color: var(--green); background: var(--green-dim); }
+.gd15-pill.behind { color: var(--red); background: var(--red-dim); }
 .pool-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .pool-table th { text-align: left; color: var(--muted); font-size: 10.5px; padding: 4px 3px; border-bottom: 1px solid var(--border); }
 .pool-table td { padding: 5px 3px; border-bottom: 1px solid rgba(255,255,255,0.04); }
@@ -605,6 +625,7 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 .mirror-fill-red { height: 100%; background: linear-gradient(90deg, var(--red), #c81e30); border-radius: 999px; }
 
 @media (max-width: 900px) {
+  .pro-macro-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .draft-grid { grid-template-columns: 1fr; }
   .bottom-grid, .scout-split, .wc-grid, .brief-two, .methodology-grid, .map-body { grid-template-columns: 1fr; }
   .scenario-composer { grid-template-columns: 1fr; }
@@ -735,6 +756,7 @@ select:focus, input[type="text"]:focus { border-color: var(--blue); }
 #auditSeriesSelect { min-width: min(340px, 100%); max-width: 100%; }
 
 @media (max-width: 600px) {
+  .pro-macro-grid { grid-template-columns: minmax(0, 1fr); }
   .app-shell { padding: 8px 9px 24px; }
   .topbar { padding: 10px; gap: 10px; }
   .matchup-controls { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); align-items: end; }

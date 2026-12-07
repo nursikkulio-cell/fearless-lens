@@ -145,6 +145,21 @@ The second model surfaced **5 High** and **7 Medium** real production blind spot
 
 ---
 
+### Case Study #9: Tier-1 Pro Telemetry from Raw GRID 10-Player Coordinates (`Jungle Proximity`, `Support Roam`, `Lane Swap`, `GD@15`, `60s Objective Setup`)
+
+Standard esports dashboards stop at box-score totals (kills, dragons, plates). Real Tier-1 coaching staffs (Cloud9, Oracle's Elixir, LCK/LEC) scout **map geometry and 15-minute tempo**.
+
+Inspecting raw GRID `.jsonl.zst` streams revealed ~325 full 10-player `(x, y)` coordinate snapshots per game plus exact `netWorth`/`totalMoneyEarned` at `15:00` (`sec=897..900`), alongside a subtle GRID pitfall: delta events omit `team["side"]`, requiring intermediate snapshots to be keyed strictly by `player_id` and joined at game assembly.
+
+In **PyCharm 2026.3 + JetBrains Air**, we extended our streaming 1-pass `zstandard` ETL (`backend/etl.py`, `backend/draft_engine.py`, `frontend/*`, `tests/test_engine.py` — **27/27 pytest passing**, `1,697/1,697` coverage, `1,682` `@15m` snapshots, `367` pro lane swaps detected):
+- **Jungle Proximity (`2:00–14:00`, 15s time-buckets):** Uncovered that Cloud9 Kia funnels `90.5%` jungle proximity into Mid/Bot (`50.0%` Mid, `40.5%` Bot, `9.5%` Top) while `Thanatos` still averages **`+184g @15`** on weak-side Top.
+- **@15m Tempo & Closing:** Cloud9 Kia converts **`90.3%`** of `+1k @15` leads (`n=31`), vs `16.7%` comebacks when behind `-1k @15`; Gen.G Esports posts **`+744g @15`**, **`Chovy +377g`**, **`Ruler +321g`**, **`43.4%` Support Roam**, and **`24.3%` Lane Swaps**.
+- **60-Second Objective Setup Control:** Measures pit champion presence `30–60s` prior to every Dragon and Void Grub contest (`359` contests for C9 in 2026).
+
+![Tier-1 Pro Macro Identity card showing Cloud9 Kia 2026 Jungle Proximity, @15m Tempo, 60s Objective Setup, and Lane-by-Lane GD@15](docs/images/pro_macro_telemetry.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -156,6 +171,6 @@ The second model surfaced **5 High** and **7 Medium** real production blind spot
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 23 automated backend/API/ML/security/concurrency/2026-first-selection regression tests verified inside PyCharm & JetBrains Air.
+- `tests/test_engine.py` — 27 automated backend/API/ML/security/telemetry regression tests verified inside PyCharm & JetBrains Air.
 - `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import math
 import time
 
 import pytest
+import zstandard as zstd
 from fastapi.testclient import TestClient
 
 import backend.app as app_module
 import backend.cloud_bootstrap as cloud_bootstrap
 from backend.app import app
-from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, analyze_team_comp, get_draft_sequence, load_engine
+from backend.draft_engine import DRAFT_SEQUENCE, ROLES, ScoutingEngine, _aggregate_pro_macro, analyze_team_comp, get_draft_sequence, load_engine
+from backend.etl import parse_series_file
 from backend.ml_model import ChronologicalTracker, DraftPredictor, FEATURE_NAMES, _bayes_rate
 
 
@@ -144,6 +147,129 @@ def test_team_dossier_patch_empty_and_side_last_n_filters(client, engine):
     assert dossier["sample_size"] == len(expected) == 2
     assert dossier["filters"]["side"] == "blue"
     assert dossier["filters"]["last_n"] == 2
+
+
+def test_c9_pro_macro_telemetry(client, engine):
+    response = client.get("/api/team/47351/dossier?season=2026")
+    assert response.status_code == 200
+    dossier = response.json()
+    macro = dossier["pro_macro"]
+    assert 0 < macro["gd15_samples"] <= dossier["sample_size"]
+    assert 0 < macro["ahead15_n"] + macro["behind15_n"] <= macro["gd15_samples"]
+    assert macro["obj_setup_contests"] > 0
+    for key in ("ahead15_win_pct", "behind15_comeback_pct", "support_roam_pct", "lane_swap_pct", "obj_setup_60s_pct"):
+        assert 0 <= macro[key] <= 100, key
+    prox = macro["jungle_prox"]
+    shares = {role: prox[f"{role.lower()}_pct"] for role in ("TOP", "MID", "BOT")}
+    assert all(0 <= share <= 100 for share in shares.values())
+    assert sum(shares.values()) == pytest.approx(100, abs=0.2)
+    assert shares[prox["strong_side"]] == max(shares.values())
+    assert set(macro["lane_gd15"]) == set(ROLES)
+    assert all(isinstance(value, int) for value in macro["lane_gd15"].values())
+    assert any(isinstance(player["avg_gd15"], int) for player in dossier["roster"])
+
+    margins = []
+    for game in engine._filter_team_games("47351", season="2026"):
+        side = "blue" if game["blue_team_id"] == "47351" else "red"
+        teams = game["pro_macro"]
+        if teams[side]["gd15"] is not None:
+            assert teams["blue"]["gd15"] == -teams["red"]["gd15"]
+            margins.append(teams[side]["gd15"])
+    assert macro["gd15_samples"] == len(margins)
+    assert macro["avg_gd15"] == round(sum(margins) / len(margins))
+
+
+def test_pro_macro_empty_patch(client):
+    response = client.get("/api/team/47351/dossier?patch=999.99")
+    assert response.status_code == 200
+    dossier = response.json()
+    assert dossier["sample_size"] == 0
+    macro = dossier["pro_macro"]
+    for key in ("avg_gd15", "gd15_samples", "ahead15_win_pct", "ahead15_n", "behind15_comeback_pct",
+                "behind15_n", "support_roam_pct", "lane_swap_pct", "obj_setup_60s_pct", "obj_setup_contests"):
+        assert macro[key] == 0, key
+    assert all(macro["jungle_prox"][key] == 0 for key in ("top_pct", "mid_pct", "bot_pct"))
+    assert macro["lane_gd15"] == dict.fromkeys(ROLES, 0)
+    assert all(player["avg_gd15"] is None for player in dossier["roster"])
+
+
+def test_streamed_telemetry_joins_side_less_deltas_by_player(tmp_path):
+    # Delta team/player order differs from the final, role-resolving snapshot.
+    events = []
+
+    def record(t, players=(), kind="tick", final=False):
+        teams = []
+        for i in ((0, 1) if final else (1, 0)):
+            roster = [p for p in players if (int(p["id"]) - 1) // 5 == i]
+            team = {"id": str(i), "players": roster if final else roster[::-1]}
+            if final:
+                team.update(side=("blue", "red")[i], won=i == 0)
+            teams.append(team)
+        game = {"id": "g", "clock": {"currentSeconds": t}, "finished": final, "teams": teams}
+        events.append({"type": kind, "includesFullState": final, "seriesState": {"games": [game]}})
+
+    def positions(coords):
+        return [{"id": pid, "position": {"x": x, "y": y}} for pid, (x, y) in enumerate(coords, 1)]
+
+    red_fountain = [(14400, 14400)] * 5
+    blue = [(3500, 11200), (3650, 11200), (7500, 7500), (4500, 10500), (9500, 8500)]
+    for t in range(180, 195):  # Dense fight ticks still credit TOP only once.
+        record(t, positions(blue + red_fountain))
+    blue[1] = blue[2]
+    record(195, positions(blue + red_fountain))
+    blue[1] = blue[4] = (4400, 10500)  # Closest to SUP, not BOT.
+    record(210, positions(blue + red_fountain))
+    blue[1] = blue[3] = (400, 400)
+    record(225, positions(blue + red_fountain))
+
+    record(845, [{"id": i, "netWorth": 5000} for i in range(1, 11)])
+    record(899, [{"id": i, "totalMoneyEarned": 5000 + (100 * i if i <= 5 else 0)} for i in range(1, 11)])
+    record(900, [{"id": i, "netWorth": 0 if i == 10 else 8000} for i in range(1, 11)])
+    record(990, positions([(9866, 4414)] * 5 + red_fountain))
+    record(1023, kind="player-completed-slayDragon")
+    record(1170, positions([(4950, 10400)] * 10))  # Grub wave: tied presence.
+    for t in (1200, 1220, 1250):
+        record(t, kind="player-completed-slayVoidGrub")
+    # The second dragon lacks a complete pre-contest map, not a 1v0 setup win.
+    record(1290, [{"id": 1, "position": {"x": 9866, "y": 4414}}, {"id": 6, "position": {"x": 14400, "y": 14400}}])
+    record(1320, kind="player-completed-slayDragon")
+
+    items = ["Top Lane Quest", "Jungle Quest", "Mid Lane Quest", "Long Sword", "World Atlas"]
+    record(1800, [{"id": str(i), "inventory": {"items": [{"name": items[(i - 1) % 5]}]}}
+                  for i in range(1, 11)], final=True)
+    path = tmp_path / "synthetic.zst"
+    with zstd.open(path, "wt", encoding="utf-8") as stream:
+        for event in events:
+            stream.write(json.dumps({"events": [event]}) + "\n")
+    game, = parse_series_file((str(path), {"series_id": "s", "event": "test", "stage": "test"},
+                               {"g": {"game_number": 1, "patch": "16.1", "started_at": "2026-01-01"}}))
+    b, r = (game["pro_macro"][s] for s in ("blue", "red"))
+    assert (b["gd15"], r["gd15"]) == (1500, -1500)
+    for p in game["players"]:
+        assert p["gd15"] == (ROLES.index(p["role"]) + 1) * (100 if p["side"] == "blue" else -100)
+    assert b["jungle_prox"] == {"top_pct": 33.3, "mid_pct": 33.3, "bot_pct": 33.3, "samples": 3}
+    assert (b["support_roam_pct"], b["support_roam_samples"], b["lane_swap"]) == (66.7, 3, True)
+    assert (r["jungle_prox"]["samples"], r["support_roam_pct"], r["lane_swap"]) == (0, None, False)
+    assert b["setup_contests"] == r["setup_contests"] == 2
+    assert (b["setup_wins"], r["setup_wins"]) == (1, 0)
+
+
+def test_telemetry_aggregation_weights_observations_and_excludes_legacy_games():
+    def game(side, winner, margin, n, lane):
+        prox = {f"{name}_pct": 100 if name == lane else 0 for name in ("top", "mid", "bot")}
+        macro = {"gd15": margin, "jungle_prox": {**prox, "samples": n}, "lane_swap": lane == "top",
+                 "support_roam_pct": 100 if lane == "top" else 0, "support_roam_samples": n,
+                 "setup_wins": 1, "setup_contests": n}
+        return {"blue_team_id": "ours" if side == "blue" else "theirs", "winner_side": winner,
+                "pro_macro": {side: macro}, "players": [{"team_id": "ours", "player_id": "p", "role": "MID", "gd15": margin}]}
+
+    games = [game("red", "red", 1000, 1, "top"), game("blue", "red", -1000, 3, "bot"), {"blue_team_id": "ours"}]
+    macro, players = _aggregate_pro_macro("ours", games)
+    assert macro["gd15_samples"] == 2 and macro["avg_gd15"] == players["p"] == 0
+    assert (macro["ahead15_n"], macro["ahead15_win_pct"]) == (1, 100)
+    assert (macro["behind15_n"], macro["behind15_comeback_pct"]) == (1, 0)
+    assert macro["jungle_prox"] == {"top_pct": 25, "mid_pct": 0, "bot_pct": 75, "samples": 4, "strong_side": "BOT"}
+    assert (macro["support_roam_pct"], macro["lane_swap_pct"], macro["obj_setup_60s_pct"]) == (25, 50, 50)
 
 
 def test_fearless_lockout_respected_in_recommendations(engine):
@@ -352,6 +478,9 @@ def test_api_endpoints(client):
     htw_json = htw.json()
     assert len(htw_json["win_conditions"]) == 3
     assert len(htw_json["macro_comparison"]) >= 8
+    assert {"60s Pit Setup", "Support Roam"} <= {row["metric"] for row in htw_json["macro_comparison"]}
+    assert htw_json["summary"]["our"]["gd15_samples"] > 0
+    assert 0 <= htw_json["summary"]["our"]["ahead15_win_pct"] <= 100
 
     sid = data["featured_series"][0]["series_id"]
     rep = client.get(f"/api/series/{sid}")

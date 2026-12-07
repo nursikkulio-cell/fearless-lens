@@ -943,6 +943,62 @@ async function applyDraftAction(champion, roleHint = "") {
 
 /* ==================== MACRO SCOUTING & SUMMONER'S RIFT MAP ==================== */
 
+function signedGold(value) {
+  return `${value > 0 ? "+" : ""}${value}g`;
+}
+
+function goldDirection(value) {
+  return value > 0 ? "ahead" : value < 0 ? "behind" : "even";
+}
+
+function renderProMacro(macro) {
+  const hasSample = (n) => Number.isSafeInteger(n) && n > 0;
+  const hasGold = (value, n) => hasSample(n) && Number.isFinite(value);
+  const hasRate = (value, n) => hasSample(n) && Number.isFinite(value) && value >= 0 && value <= 100;
+  const track = (width, direction = "") => `
+    <div class="pro-macro-track${direction ? " diverging" : ""}" aria-hidden="true">
+      <span class="${direction}" style="width:${safePercent(width)}%"></span>
+    </div>`;
+  const metric = (label, text, n, plot = "", unit = "", direction = "") => `
+    <div class="pro-macro-metric">
+      <span>${escapeHtml(label)} <small>n=${Number.isSafeInteger(n) && n >= 0 ? n : "—"}${unit}</small></span>
+      <strong class="${direction}">${escapeHtml(text)}</strong>${plot}
+    </div>`;
+  const rate = (label, value, n, unit) => hasRate(value, n)
+    ? metric(label, `${value}%`, n, track(value), unit)
+    : metric(label, "—", n, "", unit);
+
+  const jungle = macro.jungle_prox ?? {};
+  const lanes = ["TOP", "MID", "BOT"];
+  const share = (lane) => jungle[`${lane.toLowerCase()}_pct`];
+  const side = jungle.strong_side;
+  const strongSide = lanes.includes(side) && hasRate(share(side), jungle.samples) && share(side) > 0 ? side : "—";
+  document.getElementById("proMacroProximity").innerHTML = lanes.map((lane) => rate(lane, share(lane), jungle.samples)).join("")
+    + `<div class="pro-macro-side">Strong side: <strong>${escapeHtml(strongSide)}</strong></div>`;
+
+  document.getElementById("proMacroTempo").innerHTML = [
+    metric("Avg GD@15", hasGold(macro.avg_gd15, macro.gd15_samples) ? signedGold(macro.avg_gd15) : "—", macro.gd15_samples, "", "", goldDirection(macro.avg_gd15)),
+    rate("Ahead +1k@15 win rate", macro.ahead15_win_pct, macro.ahead15_n),
+    rate("Behind −1k@15 comeback", macro.behind15_comeback_pct, macro.behind15_n),
+  ].join("");
+  document.getElementById("proMacroMobility").innerHTML = [
+    rate("Support roam (3–14m)", macro.support_roam_pct, macro.support_roam_samples),
+    rate("Lane swap (2–5m)", macro.lane_swap_pct, macro.lane_swap_samples),
+    rate("60s pre-objective pit control", macro.obj_setup_60s_pct, macro.obj_setup_contests, " contests"),
+  ].join("");
+
+  const roles = ["TOP", "JGL", "MID", "BOT", "SUP"].map((role) => {
+    const n = macro.lane_gd15_samples?.[role];
+    const value = macro.lane_gd15?.[role];
+    return { role, n, gold: hasGold(value, n) ? value : null };
+  });
+  const maxGold = Math.max(1, ...roles.map(({ gold }) => Math.abs(gold ?? 0)));
+  document.getElementById("proMacroLanes").innerHTML = roles.map(({ role, n, gold }) => gold === null
+    ? metric(role, "—", n)
+    : metric(role, signedGold(gold), n, track(Math.abs(gold) / maxGold * 50, goldDirection(gold)))
+  ).join("");
+}
+
 async function loadAndRenderScouting() {
   const request = ++scoutRequest;
   const tid = state.scoutTeamId || state.redTeamId || state.blueTeamId;
@@ -986,6 +1042,7 @@ async function loadAndRenderScouting() {
   ]
     .map((k) => `<div class="kpi-card"><div class="kpi-label">${escapeHtml(k.lbl)}</div><div class="kpi-val">${escapeHtml(k.val)}</div><div class="kpi-sub">${escapeHtml(k.sub)}</div></div>`)
     .join("");
+  renderProMacro(d.pro_macro ?? {});
 
   // Draft tendencies
   const dt = d.draft_tendencies;
@@ -1008,6 +1065,7 @@ async function loadAndRenderScouting() {
       <div class="player-pool-card">
         <div class="pool-head">
           <div><span class="role-tag">${escapeHtml(r.role)}</span> <strong>${escapeHtml(r.player_name)}</strong></div>
+          ${Number.isFinite(r.avg_gd15) ? `<span class="gd15-pill ${goldDirection(r.avg_gd15)}">GD@15 ${escapeHtml(signedGold(r.avg_gd15))}</span>` : ""}
           <span class="status-badge ${r.fearless_risk === "HIGH" ? "CRITICAL" : r.fearless_risk === "MEDIUM" ? "SQUEEZED" : "HEALTHY"}">
             ${escapeHtml(r.proven_champs)} proven · ${escapeHtml(r.fearless_risk)} risk
           </span>
@@ -1228,6 +1286,12 @@ async function loadAndRenderBrief() {
     headline.textContent = `How to Win: ${data.our_team.name} vs ${data.opp_team.name}`;
 
     const h2h = data.head_to_head;
+    const tempoSummary = (team) => {
+      const summary = data.summary?.[team];
+      if (!summary?.gd15_samples) return "No GD@15 sample";
+      const conversion = summary.ahead15_n ? `${summary.ahead15_win_pct}% (n=${summary.ahead15_n})` : "—";
+      return `Avg GD@15 ${signedGold(summary.avg_gd15)} · Ahead@15 conversion ${conversion}`;
+    };
     content.innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${escapeHtml(h2h.our_wins)} – ${escapeHtml(h2h.opp_wins)}</div><div class="kpi-sub">Total ${escapeHtml(h2h.games)} pro games</div></div>
@@ -1253,19 +1317,20 @@ async function loadAndRenderBrief() {
       <div class="panel-head">
         <div>
           <h3>Side-by-Side Macro Comparison: ${escapeHtml(data.our_team.name)} vs ${escapeHtml(data.opp_team.name)}</h3>
-          <span class="muted">2026 pro sample · ${escapeHtml(data.our_team.name)} (n=${data.our_team.sample}) vs ${escapeHtml(data.opp_team.name)} (n=${data.opp_team.sample})</span>
+          <span class="muted">2026 pro sample · ${escapeHtml(data.our_team.name)} (n=${escapeHtml(data.our_team.sample)}) vs ${escapeHtml(data.opp_team.name)} (n=${escapeHtml(data.opp_team.sample)})</span>
         </div>
       </div>
+      <p class="muted">${escapeHtml(data.our_team.name)}: ${escapeHtml(tempoSummary("our"))}<br>${escapeHtml(data.opp_team.name)}: ${escapeHtml(tempoSummary("opp"))}</p>
       <div class="mirror-list">
         ${(data.macro_comparison || [])
           .map(
             (m) => `
           <div class="mirror-row">
-            <span class="mirror-val blue">${escapeHtml(m.our)}${escapeHtml(m.unit)}</span>
+            <span class="mirror-val blue">${m.our_samples === 0 ? "—" : escapeHtml(`${m.our}${m.unit}`)}</span>
             <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${safePercent(m.our)}%"></div></div>
             <span class="mirror-lbl">${escapeHtml(m.metric)}</span>
             <div class="mirror-track"><div class="mirror-fill-red" style="width:${safePercent(m.opp)}%"></div></div>
-            <span class="mirror-val red">${escapeHtml(m.opp)}${escapeHtml(m.unit)}</span>
+            <span class="mirror-val red">${m.opp_samples === 0 ? "—" : escapeHtml(`${m.opp}${m.unit}`)}</span>
           </div>`
           )
           .join("")}

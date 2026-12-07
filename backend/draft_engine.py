@@ -62,6 +62,86 @@ def _avg(vals: list[float]) -> float:
     return round(sum(vals) / len(vals), 2) if vals else 0.0
 
 
+def _aggregate_pro_macro(team_id: str, games: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, int]]:
+    """Pool the selected team's observations; each metric has its own denominator."""
+    gd15_total = gd15_samples = 0
+    ahead_n = ahead_wins = behind_n = behind_wins = 0
+    lane_gd: dict[str, list[int]] = {role: [] for role in ROLES}
+    player_gd: dict[str, list[int]] = collections.defaultdict(list)
+    prox_totals = {lane: 0.0 for lane in ("top", "mid", "bot")}
+    prox_samples = roam_samples = swaps = swap_samples = setup_wins = setup_contests = 0
+    roam_total = 0.0
+
+    for g in games:
+        side = "blue" if g["blue_team_id"] == team_id else "red"
+        macro = (g.get("pro_macro") or {}).get(side) or {}
+        gd15 = macro.get("gd15")
+        if gd15 is not None:
+            gd15_total += gd15
+            gd15_samples += 1
+            if gd15 >= 1000:
+                ahead_n += 1
+                ahead_wins += g["winner_side"] == side
+            elif gd15 <= -1000:
+                behind_n += 1
+                behind_wins += g["winner_side"] == side
+
+        prox = macro.get("jungle_prox") or {}
+        samples = prox.get("samples") or 0
+        if samples > 0 and all(prox.get(f"{lane}_pct") is not None for lane in prox_totals):
+            for lane in prox_totals:
+                prox_totals[lane] += prox[f"{lane}_pct"] * samples
+            prox_samples += samples
+
+        roam = macro.get("support_roam_pct")
+        samples = macro.get("support_roam_samples") or 0
+        if roam is not None and samples > 0:
+            roam_total += roam * samples
+            roam_samples += samples
+
+        swap = macro.get("lane_swap")
+        if isinstance(swap, bool):
+            swaps += swap
+            swap_samples += 1
+
+        contests = macro.get("setup_contests") or 0
+        if contests > 0 and macro.get("setup_wins") is not None:
+            setup_wins += macro["setup_wins"]
+            setup_contests += contests
+
+        for p in g.get("players") or []:
+            margin = p.get("gd15")
+            if p.get("team_id") != team_id or margin is None:
+                continue
+            if p.get("role") in lane_gd:
+                lane_gd[p["role"]].append(margin)
+            if p.get("player_id"):
+                player_gd[p["player_id"]].append(margin)
+
+    pro_macro = {
+        "avg_gd15": round(gd15_total / gd15_samples) if gd15_samples else 0,
+        "gd15_samples": gd15_samples,
+        "ahead15_win_pct": _pct(ahead_wins, ahead_n),
+        "ahead15_n": ahead_n,
+        "behind15_comeback_pct": _pct(behind_wins, behind_n),
+        "behind15_n": behind_n,
+        "lane_gd15": {role: round(sum(vals) / len(vals)) if vals else 0 for role, vals in lane_gd.items()},
+        "lane_gd15_samples": {role: len(vals) for role, vals in lane_gd.items()},
+        "jungle_prox": {
+            **{f"{lane}_pct": round(total / prox_samples, 1) if prox_samples else 0.0 for lane, total in prox_totals.items()},
+            "strong_side": max(prox_totals, key=prox_totals.__getitem__).upper() if prox_samples else None,
+            "samples": prox_samples,
+        },
+        "support_roam_pct": round(roam_total / roam_samples, 1) if roam_samples else 0.0,
+        "support_roam_samples": roam_samples,
+        "lane_swap_pct": _pct(swaps, swap_samples),
+        "lane_swap_samples": swap_samples,
+        "obj_setup_60s_pct": _pct(setup_wins, setup_contests),
+        "obj_setup_contests": setup_contests,
+    }
+    return pro_macro, {pid: round(sum(vals) / len(vals)) for pid, vals in player_gd.items()}
+
+
 def analyze_team_comp(picks: list[dict[str, str]]) -> dict[str, Any]:
     """Summarize damage, tactical coverage, scaling, and composition risks."""
     counts = {
@@ -851,6 +931,7 @@ class ScoutingEngine:
                     mean_paths[s][start_q] = pts
 
         # Assemble roster player pool cards
+        pro_macro, player_gd15 = _aggregate_pro_macro(team_id, t_games)
         roster_cards = []
         for role in ROLES:
             rinfo = roster[role]
@@ -888,6 +969,7 @@ class ScoutingEngine:
                     "player_id": pid,
                     "player_name": rinfo["player_name"],
                     "games": total_p_games,
+                    "avg_gd15": player_gd15.get(pid),
                     "unique_champs": len(pool_formatted),
                     "proven_champs": proven_cnt,
                     "top3_concentration_pct": top3_share,
@@ -933,6 +1015,7 @@ class ScoutingEngine:
             "available_patches": available_patches,
             "recent_matches": recent_matches,
             "sample_size": n,
+            "pro_macro": pro_macro,
             "summary": {
                 "games": n,
                 "wins": wins,
@@ -1373,6 +1456,8 @@ class ScoutingEngine:
         """Generate a concrete, data-backed pre-series coach game plan."""
         our = self.get_team_dossier(our_team_id, season="2026")
         opp = self.get_team_dossier(opp_team_id, season="2026")
+        our_macro = our["pro_macro"]
+        opp_macro = opp["pro_macro"]
 
         # Head-to-head history across full dataset
         h2h_games = [
@@ -1424,22 +1509,40 @@ class ScoutingEngine:
             )
 
         # 2. Jungle pathing callout
-        op_jb = opp["jungle_macro"]["blue"]
-        op_jr = opp["jungle_macro"]["red"]
-        jb_bias = "Bot-side (Top-to-Bot clear)" if op_jb["top_start_pct"] >= 55 else ("Top-side (Bot-to-Top clear)" if op_jb["bot_start_pct"] >= 55 else "balanced")
-        jr_bias = "Bot-side (Top-to-Bot clear)" if op_jr["top_start_pct"] >= 55 else ("Top-side (Bot-to-Top clear)" if op_jr["bot_start_pct"] >= 55 else "balanced")
         op_jgl_name = next((r["player_name"] for r in opp["roster"] if r["role"] == "JGL"), "Opponent Jungler")
+        path_notes = []
+        for side in ("blue", "red"):
+            path = opp["jungle_macro"][side]
+            if not path["n"]:
+                continue
+            if path["top_start_pct"] >= 55:
+                bias = "Bot-side (Top-to-Bot clear)"
+            elif path["bot_start_pct"] >= 55:
+                bias = "Top-side (Bot-to-Top clear)"
+            else:
+                bias = "balanced"
+            path_notes.append(
+                f"On {side.title()} side (n={path['n']}), pathing is {bias} "
+                f"(Top-start {path['top_start_pct']}% / Bot-start {path['bot_start_pct']}%)."
+            )
+        if path_notes:
+            path_notes.append("Place defensive deep vision at 2:45–3:15 accordingly.")
+        else:
+            path_notes.append("No opening-clear samples are available.")
+
+        prox = opp_macro["jungle_prox"]
+        if prox["strong_side"] is not None:
+            lane = prox["strong_side"]
+            path_notes.append(f"Strong-side proximity: {lane} ({prox[lane.lower() + '_pct']}% of {prox['samples']} samples).")
+        if opp_macro["support_roam_samples"]:
+            path_notes.append(f"Support roam: {opp_macro['support_roam_pct']}% of {opp_macro['support_roam_samples']} samples.")
+        if opp_macro["lane_swap_samples"]:
+            path_notes.append(f"Lane swap: {opp_macro['lane_swap_pct']}% of {opp_macro['lane_swap_samples']} observed games.")
         win_conditions.append(
             {
                 "title": f"Track {op_jgl_name}'s Opening Clear",
                 "badge": "JUNGLE PATHING",
-                "detail": (
-                    f"On Blue side (n={op_jb['n']}), {op_jgl_name} paths {jb_bias} "
-                    f"(Top-start {op_jb['top_start_pct']}% / Bot-start {op_jb['bot_start_pct']}%). "
-                    f"On Red side (n={op_jr['n']}), pathing is {jr_bias} "
-                    f"(Top-start {op_jr['top_start_pct']}% / Bot-start {op_jr['bot_start_pct']}%). "
-                    f"Place defensive deep vision at 2:45–3:15 accordingly."
-                ),
+                "detail": " ".join(path_notes),
             }
         )
 
@@ -1509,6 +1612,10 @@ class ScoutingEngine:
         return {
             "our_team": {"team_id": our_team_id, "name": our["name"], "elo": our["elo"], "sample": our["sample_size"]},
             "opp_team": {"team_id": opp_team_id, "name": opp["name"], "elo": opp["elo"], "sample": opp["sample_size"]},
+            "summary": {
+                team: {key: macro[key] for key in ("avg_gd15", "gd15_samples", "ahead15_win_pct", "ahead15_n")}
+                for team, macro in (("our", our_macro), ("opp", opp_macro))
+            },
             "head_to_head": {
                 "games": len(h2h_games),
                 "our_wins": our_h2h_w,
@@ -1545,6 +1652,14 @@ class ScoutingEngine:
                 {"metric": "First Dragon", "our": os_sum["first_dragon_pct"], "opp": op_sum["first_dragon_pct"], "unit": "%", "max": 100},
                 {"metric": "First Blood", "our": os_sum["first_blood_pct"], "opp": op_sum["first_blood_pct"], "unit": "%", "max": 100},
                 {"metric": "First Tower", "our": os_sum["first_tower_pct"], "opp": op_sum["first_tower_pct"], "unit": "%", "max": 100},
+                {
+                    "metric": "60s Pit Setup", "our": our_macro["obj_setup_60s_pct"], "opp": opp_macro["obj_setup_60s_pct"],
+                    "our_samples": our_macro["obj_setup_contests"], "opp_samples": opp_macro["obj_setup_contests"], "unit": "%", "max": 100,
+                },
+                {
+                    "metric": "Support Roam", "our": our_macro["support_roam_pct"], "opp": opp_macro["support_roam_pct"],
+                    "our_samples": our_macro["support_roam_samples"], "opp_samples": opp_macro["support_roam_samples"], "unit": "%", "max": 100,
+                },
                 {"metric": "Fearless G3+ WR", "our": os_sum["fearless_game_splits"]["G3+"]["win_rate"], "opp": op_sum["fearless_game_splits"]["G3+"]["win_rate"], "unit": "%", "max": 100},
             ],
         }
