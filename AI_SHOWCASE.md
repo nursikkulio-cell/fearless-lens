@@ -180,6 +180,16 @@ Pro coaching staffs evaluate **branching Draft Trees** rather than isolated line
 
 ---
 
+### Case Study #12: Escaping the "AI Dark-Navy Slop" Trap — Reference-Driven Riot VisionOS Frosted Glass Redesign
+
+Before recording the demo, I stepped back as a critical user: our earlier `#060b14` navy + neon-cyan `#00b4ff` glow palette looked too much like hundreds of default AI-generated hackathon dashboards. To stand out visually while staying 100% coach-legible, I curated real Riot client & game-HUD design references (VisionOS frosted glass surfaces, floating pill dock, segmented 4-block stat bars, and 12-segment circular SVG gauges) and ran a surgical CSS/UI redesign sprint inside **PyCharm 2026.3 + JetBrains Air** (`3 files`, zero backend changes, **35/35 pytest** green):
+- **Smoky Obsidian Frosted Glass (`#08090E` + `blur(22px)` + Specular Rim):** Eliminated generic navy gradients and neon drop-shadows in favor of smoky translucent glass cards over a dynamic ambient champion-splash backdrop, a floating VisionOS pill navigation dock, `Outfit` + `Inter` + `JetBrains Mono` typography, and a bespoke inline SVG Hex-Lens emblem.
+- **Segmented Tactical Gauges:** Upgraded `Team Comp Balance` with a **12-segment circular SVG score gauge**, **4-segment Frontline / Engage / Waveclear bars**, and an **`Early · Mid · Late`** 3-phase power-curve indicator—verified cleanly across `1440×900` and `1280×720` with `0` console errors and `0` horizontal overflow.
+
+![FearlessLens redesigned in Next-Gen Riot VisionOS Frosted Glass with segmented tactical gauges](docs/images/visionos_glass_redesign.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |

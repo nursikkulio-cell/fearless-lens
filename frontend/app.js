@@ -941,7 +941,30 @@ function resetDraftRenderBaseline() {
   }
 }
 
+function updateAmbientSplash(ev) {
+  const latest = state.history.slice().reverse().find((move) => move.action === "pick");
+  const candidates = [latest, ...ev.blue_picks, ...ev.red_picks];
+  const pick = candidates.find((item) => item?.champion &&
+    state.bootstrap.champions.some(({ name }) => name === item.champion));
+  const backdrop = document.getElementById("ambientBackdrop");
+  backdrop.style.setProperty("--ambient-splash", pick ? `url("${champSplashUrl(pick.champion)}")` : "none");
+  backdrop.classList.toggle("has-splash", Boolean(pick));
+}
+
+function compScoreGauge(value) {
+  const score = Math.round(safePercent(value));
+  const filled = Math.round(score * 12 / 100);
+  const tone = score >= 70 ? "high" : score >= 40 ? "mid" : "low";
+  const segments = Array.from({ length: 12 }, (_, i) =>
+    `<path class="comp-gauge-segment${i < filled ? " lit" : ""}" d="M18 3a15 15 0 0 1 4.64 0.74" transform="rotate(${i * 30} 18 18)"/>`
+  ).join("");
+  return `<svg class="comp-score-gauge ${tone}" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Balance score: ${score} out of 100" focusable="false">
+    ${segments}<text class="comp-gauge-value" x="18" y="18" text-anchor="middle" dominant-baseline="central">${score}</text>
+  </svg>`;
+}
+
 function renderDraftUI(ev) {
+  updateAmbientSplash(ev);
   const blueTeam = teamById(state.blueTeamId);
   const redTeam = teamById(state.redTeamId);
   const renderContext = `${state.blueTeamId}|${state.redTeamId}|${state.gameNumber}|${state.firstPickSide}`;
@@ -1125,22 +1148,30 @@ function renderDraftUI(ev) {
     const warningHtml = warnings.length
       ? warnings.map((warning) => `<span class="comp-warning ${warning.startsWith("Heavy") || warning === "No Frontline" ? "risk" : ""}">${escapeHtml(warning)}</span>`).join("")
       : `<span class="comp-clear">No major risks</span>`;
+    const phases = [["Early", "Early Skirmish"], ["Mid", "Mid-Game Teamfight"], ["Late", "Late Scaling"]];
+    const powerCurve = phases.map(([label, archetype]) =>
+      `<span class="comp-power-phase${comp.archetype === archetype ? " active" : ""}">${label}</span>`
+    ).join("");
+    const statBars = [["Frontline", comp.frontline_count], ["Engage", comp.engage_count], ["Waveclear", comp.waveclear_count]].map(([label, value]) => {
+      const count = Number.isInteger(value) && value >= 0 ? value : 0;
+      const segments = Array.from({ length: 4 }, (_, i) => i < count ? '<i class="filled"></i>' : "<i></i>").join("");
+      return `<div class="comp-stat"><span>${label} <strong>${count}</strong></span><span class="comp-stat-meter" aria-hidden="true">${segments}</span></div>`;
+    }).join("");
     el.innerHTML = `
       <div class="comp-balance-head">
         <span class="comp-balance-title">Team Comp Balance</span>
-        <span class="comp-score">${escapeHtml(comp.balance_score)}/100</span>
+        ${compScoreGauge(comp.balance_score)}
       </div>
       <div class="comp-damage-labels"><span>AD ${adPct}%</span><span>AP ${apPct}%</span></div>
       <div class="comp-damage-track ${damageTotal ? "" : "empty"}" aria-label="AD ${adPct} percent, AP ${apPct} percent">
         <span class="comp-damage-ad" style="width:${adPct}%"></span>
         <span class="comp-damage-ap" style="width:${apPct}%"></span>
       </div>
+      <div class="comp-stat-grid">${statBars}</div>
       <div class="comp-badges">
-        <span class="comp-badge">Frontline ${escapeHtml(comp.frontline_count)}</span>
-        <span class="comp-badge">Engage ${escapeHtml(comp.engage_count)}</span>
-        <span class="comp-badge">Waveclear ${escapeHtml(comp.waveclear_count)}</span>
         <span class="comp-badge archetype">${escapeHtml(comp.archetype)}</span>
       </div>
+      <div class="comp-power-curve${comp.archetype === "Balanced" ? " balanced" : ""}" role="img" aria-label="Power curve: ${escapeHtml(comp.archetype)}">${powerCurve}</div>
       <div class="comp-warnings">${warningHtml}</div>`;
   }
   renderCompBalance("blueCompBalance", ev.comp_balance?.blue);
