@@ -40,7 +40,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 ## Built with JetBrains Tools
 
-This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 11-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`35/35 pytest`).
+This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 12-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`35/35 pytest`).
 
 ![FearlessLens Next-Gen Riot VisionOS Frosted Glass War Room](docs/images/visionos_glass_redesign.png)
 

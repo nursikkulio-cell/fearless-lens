@@ -125,7 +125,13 @@ function safePercent(value) {
 
 document.addEventListener("error", (event) => {
   const image = event.target;
-  if (!(image instanceof HTMLImageElement) || !image.dataset.fallback) return;
+  if (!(image instanceof HTMLImageElement)) return;
+  if (image.dataset.portrait && image.dataset.portraitTried !== "true") {
+    image.dataset.portraitTried = "true";
+    image.src = image.dataset.portrait;
+    return;
+  }
+  if (!image.dataset.fallback) return;
   const fallback = image.dataset.fallback;
   const parent = image.parentElement;
   image.remove();
@@ -947,8 +953,10 @@ function updateAmbientSplash(ev) {
   const pick = candidates.find((item) => item?.champion &&
     state.bootstrap.champions.some(({ name }) => name === item.champion));
   const backdrop = document.getElementById("ambientBackdrop");
-  backdrop.style.setProperty("--ambient-splash", pick ? `url("${champSplashUrl(pick.champion)}")` : "none");
-  backdrop.classList.toggle("has-splash", Boolean(pick));
+  const defaultChampion = state.bootstrap.champions.some(({ name }) => name === "Ahri") ? "Ahri" : "";
+  const champion = pick?.champion || defaultChampion;
+  backdrop.style.setProperty("--ambient-splash", champion ? `url("${champSplashUrl(champion)}")` : "none");
+  backdrop.classList.toggle("has-splash", Boolean(champion));
 }
 
 function compScoreGauge(value) {
@@ -1092,6 +1100,8 @@ function renderDraftUI(ev) {
     const el = document.getElementById(containerId);
     const roster = (side === "blue" ? blueTeam : redTeam)?.roster || {};
     const roles = state.bootstrap.roles || [];
+    const assignedRoles = new Set(picks.map((x) => x?.role).filter(Boolean));
+    const openRoles = roles.filter((r) => !assignedRoles.has(r));
     let html = "";
     for (let i = 0; i < 5; i++) {
       const p = picks[i];
@@ -1113,7 +1123,7 @@ function renderDraftUI(ev) {
           </div>`;
       } else {
         const slotLbl = `${side === "blue" ? "B" : "R"}${i + 1}`;
-        const defaultRole = state.bootstrap.roles[i];
+        const defaultRole = openRoles[i - picks.length] || roles[i] || "";
         const hintName = roster[defaultRole]?.player_name || "";
         html += `
           <div class="pick-slot ${isActive ? "active-slot" : ""}">
@@ -1323,11 +1333,17 @@ function renderChampGrid() {
       const isUsed = usedSet.has(c.name);
       const disabled = isLocked || isUsed || state.history.length >= 20;
       const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
+      const role = escapeHtml(String(c.primary_role || c.roles?.[0] || "—").toUpperCase());
+      const rate = Number(c.win_rate);
+      const winRate = Number(c.games) > 0 && Number.isFinite(rate) ? `${escapeHtml(rate)}% WR` : "— WR";
       return `
         <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
           ${badge}
-          <span class="tile-img" aria-hidden="true"><img src="${champImgUrl(c.name)}" alt="" data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
-          <span class="tile-name" title="${escapeHtml(`${c.name} (${c.roles.join("/")})`)}">${escapeHtml(c.name)}</span>
+          <span class="tile-img" aria-hidden="true"><img src="${champSplashUrl(c.name)}" alt="" data-portrait="${champImgUrl(c.name)}" data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
+          <span class="tile-meta">
+            <span class="tile-name" title="${escapeHtml(`${c.name} (${(c.roles || []).join("/")})`)}">${escapeHtml(c.name.toUpperCase())}</span>
+            <span class="tile-details"><span class="tile-role">${role}</span><span class="tile-wr">${winRate}</span></span>
+          </span>
         </button>`;
     })
     .join("");
@@ -1901,6 +1917,9 @@ function activateTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
+  const activeTab = document.querySelector(`.nav-tab[data-tab="${tabName}"]`);
+  const sectionTitle = document.getElementById("activeSectionTitle");
+  if (activeTab && sectionTitle) sectionTitle.textContent = activeTab.textContent.trim();
   if (tabName === "draft" && state.lastEval && Number(state.lastEval.step_index) === state.history.length) {
     scheduleDraftAutomation(state.lastEval);
   }

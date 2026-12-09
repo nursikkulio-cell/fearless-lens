@@ -10,10 +10,9 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div id="ambientBackdrop" class="ambient-backdrop" aria-hidden="true" inert></div>
+  <div id="ambientBackdrop" class="ambient-backdrop has-splash" style="--ambient-splash: url('https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_0.jpg')" aria-hidden="true" inert></div>
   <div class="app-shell">
-    <!-- Top Tactical Header -->
-    <header class="topbar">
+    <aside class="app-sidebar" aria-label="Fearless draft controls">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linejoin="round" focusable="false">
@@ -28,76 +27,86 @@
         </div>
       </div>
 
-      <div class="matchup-controls">
-        <div class="team-picker blue-accent">
-          <label for="blueTeamSelect">BLUE SIDE (OUR TEAM)</label>
-          <select id="blueTeamSelect"></select>
+      <section class="sidebar-section" aria-label="Matchup">
+        <h2 class="sidebar-heading">Matchup</h2>
+        <div class="matchup-controls">
+          <div class="team-picker blue-accent">
+            <label for="blueTeamSelect">BLUE SIDE (OUR TEAM)</label>
+            <select id="blueTeamSelect"></select>
+          </div>
+          <button id="swapTeamsBtn" class="icon-btn" type="button" title="Swap Blue / Red sides" aria-label="Swap Blue and Red teams">⇄</button>
+          <div class="team-picker red-accent">
+            <label for="redTeamSelect">RED SIDE (OPPONENT)</label>
+            <select id="redTeamSelect"></select>
+          </div>
         </div>
-        <button id="swapTeamsBtn" class="icon-btn" title="Swap Blue / Red sides">⇄</button>
-        <div class="team-picker red-accent">
-          <label for="redTeamSelect">RED SIDE (OPPONENT)</label>
-          <select id="redTeamSelect"></select>
+      </section>
+
+      <section class="sidebar-section" aria-label="Series and rules">
+        <h2 class="sidebar-heading">Series &amp; Rules</h2>
+        <div class="sidebar-control-group">
+          <span class="toolbar-label">SERIES GAME</span>
+          <div class="game-pills" id="gamePills">
+            <button class="pill active" data-game="1" type="button">G1</button>
+            <button class="pill" data-game="2" type="button">G2</button>
+            <button class="pill" data-game="3" type="button">G3</button>
+            <button class="pill" data-game="4" type="button">G4</button>
+            <button class="pill" data-game="5" type="button">G5</button>
+          </div>
         </div>
-      </div>
+        <div class="sidebar-control-group first-pick-group">
+          <span class="toolbar-label">FIRST PICK</span>
+          <div class="game-pills" id="firstPickPills">
+            <button class="pill active" data-firstpick="blue" type="button">Blue</button>
+            <button class="pill" data-firstpick="red" type="button">Red</button>
+          </div>
+        </div>
+      </section>
 
-      <nav class="nav-tabs" role="tablist" aria-label="FearlessLens sections">
-        <button id="draftTab" class="nav-tab active" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="true" tabindex="0">Fearless War Room</button>
-        <button id="auditTab" class="nav-tab" data-tab="audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Draft Audit &amp; Replay</button>
-        <button id="scoutingTab" class="nav-tab" data-tab="scouting" role="tab" aria-controls="tab-scouting" aria-selected="false" tabindex="-1">Macro Scouting &amp; Map</button>
-        <button id="briefTab" class="nav-tab" data-tab="brief" role="tab" aria-controls="tab-brief" aria-selected="false" tabindex="-1">How to Win Brief</button>
-        <button id="methodologyTab" class="nav-tab" data-tab="methodology" role="tab" aria-controls="tab-methodology" aria-selected="false" tabindex="-1">ML &amp; Data</button>
-      </nav>
-    </header>
+      <section class="sidebar-section" aria-label="Stage simulator">
+        <h2 class="sidebar-heading">Stage Simulator</h2>
+        <div class="sidebar-control-group spar-mode-group">
+          <span class="toolbar-label">SPAR MODE</span>
+          <div class="game-pills" id="sparModePills">
+            <button class="pill active" data-sparmode="manual" type="button">Manual</button>
+            <button class="pill" data-sparmode="coach-blue" type="button">⚔️ vs Red AI</button>
+            <button class="pill" data-sparmode="coach-red" type="button">⚔️ vs Blue AI</button>
+          </div>
+        </div>
+        <button id="stageClockToggle" class="pill stage-clock-toggle" type="button" aria-pressed="false" title="Enable authentic 30-second LCS stage draft shot clock">⏱ 30s Clock</button>
+      </section>
 
-    <!-- Main Content Views -->
-    <main class="main-content">
+      <section class="sidebar-section quick-actions" aria-label="Quick actions">
+        <h2 class="sidebar-heading">Quick Actions</h2>
+        <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Jump into LCS Split 3 Game 4 with 30 Fearless lockouts, Red First Pick &amp; live Pool-Pinch">⚡ C9 G4 Demo</button>
+        <button id="lockGameBtn" class="btn btn-gold" type="button" title="Move current picks into Fearless Lockout and advance to next game">Lock Picks &rarr; Next Game</button>
+        <span id="liveDemoStatus" class="live-demo-status" role="status" aria-live="polite"></span>
+        <div class="replay-box">
+          <label for="replaySelect">REPLAY PRO BO5:</label>
+          <select id="replaySelect"></select>
+          <button id="loadReplayBtn" class="btn btn-secondary" type="button">Load</button>
+        </div>
+        <div class="quick-reset-actions">
+          <button id="undoStepBtn" class="btn btn-ghost" type="button">Undo</button>
+          <button id="resetDraftBtn" class="btn btn-ghost" type="button">Reset Game</button>
+          <button id="resetSeriesBtn" class="btn btn-danger-ghost" type="button">Reset Series</button>
+        </div>
+      </section>
+    </aside>
+
+    <div class="app-stage">
+      <header class="stage-header">
+        <h1 class="stage-title" id="activeSectionTitle">Fearless War Room</h1>
+        <div class="stage-status-badges">
+          <span id="modelAccBadge" class="stage-status-chip">ML Walk-Forward 2026 Acc: —</span>
+          <span id="fearlessLockedBadge" class="badge-live">0 Fearless Locked</span>
+        </div>
+      </header>
+
+      <!-- Main Content Views -->
+      <main class="main-content">
       <!-- ==================== TAB 1: FEARLESS DRAFT WAR ROOM ==================== -->
       <section id="tab-draft" class="tab-panel active" role="tabpanel" aria-labelledby="draftTab" tabindex="0">
-        <!-- Series & Replay Controls -->
-        <div class="toolbar-card">
-          <div class="toolbar-left">
-            <span class="toolbar-label">SERIES GAME</span>
-            <div class="game-pills" id="gamePills">
-              <button class="pill active" data-game="1">G1</button>
-              <button class="pill" data-game="2">G2</button>
-              <button class="pill" data-game="3">G3</button>
-              <button class="pill" data-game="4">G4</button>
-              <button class="pill" data-game="5">G5</button>
-            </div>
-            <div class="first-pick-group">
-              <span class="toolbar-label">FIRST PICK</span>
-              <div class="game-pills" id="firstPickPills">
-                <button class="pill active" data-firstpick="blue" type="button">Blue</button>
-                <button class="pill" data-firstpick="red" type="button">Red</button>
-              </div>
-            </div>
-            <div class="spar-mode-group">
-              <span class="toolbar-label">SPAR MODE</span>
-              <div class="game-pills" id="sparModePills">
-                <button class="pill active" data-sparmode="manual" type="button">Manual</button>
-                <button class="pill" data-sparmode="coach-blue" type="button">⚔️ vs Red AI</button>
-                <button class="pill" data-sparmode="coach-red" type="button">⚔️ vs Blue AI</button>
-              </div>
-            </div>
-            <button id="stageClockToggle" class="pill" type="button" aria-pressed="false" title="Enable authentic 30-second LCS stage draft shot clock">⏱ 30s Clock</button>
-            <button id="lockGameBtn" class="btn btn-gold" title="Move current picks into Fearless Lockout and advance to next game">
-              Lock Picks &rarr; Next Game
-            </button>
-            <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Jump into LCS Split 3 Game 4 with 30 Fearless lockouts, Red First Pick &amp; live Pool-Pinch">⚡ C9 G4 Demo</button>
-            <span id="liveDemoStatus" class="live-demo-status" role="status" aria-live="polite"></span>
-          </div>
-          <div class="toolbar-right">
-            <div class="replay-box">
-              <label for="replaySelect">REPLAY PRO BO5:</label>
-              <select id="replaySelect"></select>
-              <button id="loadReplayBtn" class="btn btn-secondary">Load</button>
-            </div>
-            <button id="undoStepBtn" class="btn btn-ghost">Undo</button>
-            <button id="resetDraftBtn" class="btn btn-ghost">Reset Game</button>
-            <button id="resetSeriesBtn" class="btn btn-danger-ghost">Reset Series</button>
-          </div>
-        </div>
-
         <!-- Live Calibrated ML Win Probability Bar -->
         <div class="winbar-card">
           <div class="winbar-header">
@@ -112,7 +121,6 @@
                 <span id="wbDeltaBadge" class="wb-delta"></span>
                 <span id="stageClockBadge" class="stage-clock-badge" aria-live="off"></span>
               </div>
-              <div class="model-tag" id="modelAccBadge">ML Walk-Forward 2026 Acc: —</div>
             </div>
             <div class="winbar-side red">
               <strong id="wbRedPct" class="big-pct">48.0%</strong>
@@ -144,20 +152,8 @@
             <div class="comp-balance" id="blueCompBalance" aria-live="polite"></div>
           </div>
 
-          <!-- Center AI Advisor + Champion Pool -->
+          <!-- Champion Pool + AI Advisor -->
           <div class="center-console">
-            <div class="advisor-panel">
-              <div class="panel-head">
-                <div>
-                  <h3 id="advisorTitle">AI Draft Coach Recommendations</h3>
-                  <span class="muted" id="advisorSub">Click any recommendation to execute the turn</span>
-                </div>
-                <span class="badge-live" id="fearlessLockedBadge">0 Fearless Locked</span>
-              </div>
-              <div id="recommendationsList" class="rec-list"></div>
-              <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
-            </div>
-
             <div class="champ-picker-panel">
               <div class="picker-controls">
                 <input id="champSearchInput" type="text" placeholder="Search champion (e.g. Gnar, Azir, Vi)..." />
@@ -171,6 +167,17 @@
                 </div>
               </div>
               <div id="champGrid" class="champ-grid"></div>
+            </div>
+
+            <div class="advisor-panel">
+              <div class="panel-head">
+                <div>
+                  <h3 id="advisorTitle">AI Draft Coach Recommendations</h3>
+                  <span class="muted" id="advisorSub">Click any recommendation to execute the turn</span>
+                </div>
+              </div>
+              <div id="recommendationsList" class="rec-list"></div>
+              <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
             </div>
           </div>
 
@@ -413,8 +420,17 @@
       <section id="tab-methodology" class="tab-panel" role="tabpanel" aria-labelledby="methodologyTab" tabindex="0">
         <div id="methodologyContent" class="methodology-grid"></div>
       </section>
-    </main>
+      </main>
+    </div>
   </div>
+
+  <nav class="nav-tabs" role="tablist" aria-label="FearlessLens sections">
+    <button id="draftTab" class="nav-tab active" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="true" tabindex="0">Fearless War Room</button>
+    <button id="auditTab" class="nav-tab" data-tab="audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Draft Audit &amp; Replay</button>
+    <button id="scoutingTab" class="nav-tab" data-tab="scouting" role="tab" aria-controls="tab-scouting" aria-selected="false" tabindex="-1">Macro Scouting &amp; Map</button>
+    <button id="briefTab" class="nav-tab" data-tab="brief" role="tab" aria-controls="tab-brief" aria-selected="false" tabindex="-1">How to Win Brief</button>
+    <button id="methodologyTab" class="nav-tab" data-tab="methodology" role="tab" aria-controls="tab-methodology" aria-selected="false" tabindex="-1">ML &amp; Data</button>
+  </nav>
 
   <dialog id="championProfileDialog" class="profile-dialog" aria-labelledby="championProfileTitle">
     <div class="profile-header">
