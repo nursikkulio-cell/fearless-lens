@@ -56,13 +56,14 @@
       <section class="sidebar-section quick-actions" aria-label="Primary actions">
         <h2 class="sidebar-heading">Primary Actions</h2>
         <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Jump into LCS Split 3 Game 4 with 30 Fearless lockouts, Red First Pick &amp; live Pool-Pinch">⚡ C9 G4 Demo</button>
+        <button id="sparDemoBtn" class="btn btn-spar" type="button" title="Play the final 4 clutch Game 4 turns against Cloud9's GRID-trained AI Coach and earn a Coach Draft Grade vs the real LCS pro draft">⚔️ Spar G4 vs C9 AI</button>
         <button id="lockGameBtn" class="btn btn-gold" type="button" title="Move current picks into Fearless Lockout and advance to next game">Lock Picks &rarr; Next Game</button>
         <button id="undoStepBtn" class="btn btn-ghost" type="button">Undo</button>
         <span id="liveDemoStatus" class="live-demo-status" role="status" aria-live="polite"></span>
       </section>
 
       <details class="sidebar-section sidebar-drawer">
-        <summary class="sidebar-drawer-toggle">Stage &amp; Sim Options <span id="stageOptionsHint"></span></summary>
+        <summary class="sidebar-drawer-toggle"><span>Stage &amp; Sim</span> <span id="stageOptionsHint"></span></summary>
         <div class="sidebar-control-group first-pick-group">
           <span class="toolbar-label">FIRST PICK</span>
           <div class="game-pills" id="firstPickPills">
@@ -95,7 +96,7 @@
       <header class="stage-header">
         <h1 class="stage-title" id="activeSectionTitle">Fearless War Room</h1>
         <div class="stage-status-badges">
-          <span id="modelAccBadge" class="stage-status-chip">ML Walk-Forward 2026 Acc: —</span>
+          <button type="button" id="modelAccBadge" class="stage-status-chip stage-status-btn" title="Open ML &amp; Data validation (zero-leakage walk-forward Brier score &amp; ROC-AUC)">Model Verified: —</button>
           <span id="fearlessLockedBadge" class="badge-live">0 Fearless Locked</span>
         </div>
       </header>
@@ -133,6 +134,7 @@
           <details class="winbar-factors-drawer">
             <summary>Model Breakdown</summary>
             <div class="factor-strip" id="factorStrip"></div>
+            <div class="factor-provenance" id="factorProvenance"></div>
           </details>
         </div>
 
@@ -162,6 +164,7 @@
                 </div>
                 <button id="showAllRecsBtn" type="button" class="btn btn-ghost btn-sm" aria-controls="recommendationsList" aria-expanded="false" hidden>Show all</button>
               </div>
+              <div id="coachCalloutBanner" class="coach-callout-banner" aria-live="polite"></div>
               <div id="recommendationsList" class="rec-list"></div>
               <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
             </div>

@@ -69,6 +69,7 @@ const state = {
   champSearch: "",
   availableOnly: true,
   pickerView: "art",
+  proBenchmark: null,
   // Scouting tab state
   scoutTeamId: "",
   scoutSeason: "2026",
@@ -833,7 +834,11 @@ function scheduleDraftAutomation(ev) {
     const enemy = teamById(turn.side === "blue" ? state.blueTeamId : state.redTeamId)?.name || `${turn.side} side`;
     document.getElementById("advisorSub").textContent = `${enemy} AI Coach is thinking…`;
     document.getElementById("showAllRecsBtn").hidden = true;
-    document.getElementById("recommendationsList").innerHTML = `<div class="ai-thinking-banner">🤖 ${escapeHtml(enemy)} AI Coach is thinking…</div>`;
+    const callout = document.getElementById("coachCalloutBanner");
+    if (callout) callout.innerHTML = "";
+    const recList = document.getElementById("recommendationsList");
+    recList.classList.remove("report-mode");
+    recList.innerHTML = `<div class="ai-thinking-banner">🤖 ${escapeHtml(enemy)} AI Coach is thinking…</div>`;
     const token = aiTurnToken;
     aiTurnTimer = setTimeout(async () => {
       if (token !== aiTurnToken || !document.getElementById("tab-draft").classList.contains("active")) return;
@@ -986,9 +991,137 @@ function compScoreGauge(value) {
   </svg>`;
 }
 
+function buildCoachEvidence(r) {
+  const games = Number(r.games) || 0;
+  const player = r.target_player ? escapeHtml(r.target_player) : "";
+  if (r.action === "ban") {
+    if (r.pinch_alert) {
+      return games > 0
+        ? `PINCH · ${player || "Enemy"} ${escapeHtml(r.record)} (n=${games})`
+        : `FEARLESS PINCH · squeezes ${escapeHtml(r.target_role || "enemy")} pool`;
+    }
+    return games > 0
+      ? `${player ? `${player} · ` : ""}${escapeHtml(r.win_rate)}% WR (n=${games})`
+      : `High-priority meta ban (${escapeHtml(r.win_rate)}% WR)`;
+  }
+  const winTxt = r.win_pct_if_picked != null ? `${escapeHtml(r.win_pct_if_picked)}% total` : "";
+  if (games > 0) {
+    return `${player ? `${player} ` : ""}${escapeHtml(r.record)} (n=${games})${winTxt ? ` · ${winTxt}` : ""}`;
+  }
+  return `${escapeHtml(r.record || "Pro meta")}${winTxt ? ` · ${winTxt}` : ""}`;
+}
+
+function buildCoachCalloutHtml(ev, top) {
+  if (!top) return "";
+  const isBan = top.action === "ban";
+  const games = Number(top.games) || 0;
+  const player = top.target_player ? `${escapeHtml(top.target_player)}'s ` : "";
+  let headline = "";
+  if (isBan) {
+    if (top.pinch_alert) {
+      headline = `Ban <strong>${escapeHtml(top.champion)}</strong> — Fearless pinch on ${player}${escapeHtml(top.target_role)} pool${games > 0 ? ` (${escapeHtml(top.record)}, n=${games})` : ""}.`;
+    } else if (games > 0) {
+      headline = `Ban <strong>${escapeHtml(top.champion)}</strong> — denies ${player}${escapeHtml(top.record)} (${escapeHtml(top.win_rate)}% WR, n=${games}).`;
+    } else {
+      headline = `Ban <strong>${escapeHtml(top.champion)}</strong> — top meta denial target (${escapeHtml(top.win_rate)}% WR).`;
+    }
+  } else {
+    const sign = Number(top.delta_pp) >= 0 ? "+" : "";
+    const delta = `${sign}${Number(top.delta_pp).toFixed(1)}% win chance`;
+    const sample = games > 0 ? ` · ${player}${escapeHtml(top.record)} (n=${games})` : ` · ${escapeHtml(top.record)}`;
+    headline = `Pick <strong>${escapeHtml(top.champion)}</strong> (${escapeHtml(top.target_role)}) — ${delta} (${escapeHtml(top.win_pct_if_picked)}% total)${sample}.`;
+  }
+  const cls = top.pinch_alert ? "pinch" : isBan ? "ban" : "pick";
+  return `<div class="coach-callout-inner ${cls}">
+    <span class="coach-callout-tag">${top.pinch_alert ? "PINCH CALL" : "TOP CALL"}</span>
+    <span class="coach-callout-text">${headline}</span>
+  </div>`;
+}
+
+function buildDraftReportCardHtml(ev) {
+  const ourSide = state.sparMode === "coach-red" ? "red" : "blue";
+  const oppSide = ourSide === "blue" ? "red" : "blue";
+  const ourTeam = teamById(ourSide === "blue" ? state.blueTeamId : state.redTeamId);
+  const ourName = ourTeam?.name || (ourSide === "blue" ? "Blue Side" : "Red Side");
+  const ourPct = ourSide === "blue" ? Number(ev.prediction.blue_win_pct) : Number(ev.prediction.red_win_pct);
+  const ourComp = ev.comp_balance?.[ourSide] || { balance_score: 75, archetype: "Balanced", warnings: [] };
+  const compScore = Math.round(safePercent(ourComp.balance_score ?? ourComp.score ?? 75));
+  const oppPinch = ev.pinch_radar?.[oppSide] || [];
+  const squeezedRoles = oppPinch.filter((item) => item.status && item.status !== "HEALTHY").length;
+
+  const bench = state.proBenchmark &&
+    state.proBenchmark.blueTeamId === state.blueTeamId &&
+    state.proBenchmark.redTeamId === state.redTeamId &&
+    Number(state.proBenchmark.gameNumber) === Number(state.gameNumber)
+    ? state.proBenchmark
+    : null;
+  const benchOurPct = bench
+    ? (ourSide === "blue" ? Number(bench.actualFinalBluePct) : Number((100 - bench.actualFinalBluePct).toFixed(1)))
+    : null;
+  const vsProDelta = benchOurPct !== null && Number.isFinite(benchOurPct)
+    ? Number((ourPct - benchOurPct).toFixed(1))
+    : null;
+
+  const warningCount = (ourComp.warnings || []).length;
+  const composite = ourPct * 0.65 + compScore * 0.35 - warningCount * 4
+    + (vsProDelta !== null ? Math.max(-6, Math.min(8, vsProDelta * 1.5)) : 0);
+  const grade = composite >= 74 ? "S" : composite >= 65 ? "A" : composite >= 56 ? "B" : "C";
+  const gradeTone = grade === "S" || grade === "A" ? "high" : grade === "B" ? "mid" : "low";
+  const gradeLabel = grade === "S" ? "Stage-Ready Draft" : grade === "A" ? "Strong Coach Call" : grade === "B" ? "Playable Draft" : "High-Risk Draft";
+
+  let verdict = "";
+  if (vsProDelta !== null) {
+    const cmpText = vsProDelta > 0.1
+      ? `out-drafted the actual pro ${escapeHtml(bench.label)} by +${vsProDelta.toFixed(1)}% win chance`
+      : vsProDelta < -0.1
+        ? `trailed the actual pro ${escapeHtml(bench.label)} by ${Math.abs(vsProDelta).toFixed(1)}% win chance`
+        : `matched the actual pro ${escapeHtml(bench.label)} win chance`;
+    verdict = `${escapeHtml(ourName)} ${cmpText} with a ${escapeHtml(ourComp.archetype || "Balanced")} composition (${compScore}/100) across ${escapeHtml(ev.fearless_locked_count)} Fearless locks.`;
+  } else {
+    const warnNote = warningCount > 0 ? ` Watch out: ${escapeHtml(ourComp.warnings[0])}.` : " Clean damage profile & frontline balance.";
+    verdict = `${escapeHtml(ourName)} finishes at ${ourPct.toFixed(1)}% projected win chance (${compScore}/100 ${escapeHtml(ourComp.archetype || "Balanced")} comp).${warnNote}`;
+  }
+
+  const thirdChipLabel = vsProDelta !== null ? "vs Real Pro Draft" : "Fearless Pressure";
+  const thirdChipVal = vsProDelta !== null
+    ? `${vsProDelta >= 0 ? "+" : ""}${vsProDelta.toFixed(1)}% (${benchOurPct.toFixed(1)}% actual)`
+    : `${squeezedRoles} enemy role${squeezedRoles === 1 ? "" : "s"} pinched`;
+  const thirdChipCls = vsProDelta !== null ? (vsProDelta >= 0 ? "pos" : "neg") : (squeezedRoles > 0 ? "pos" : "");
+  const nextGame = Math.min(5, Number(state.gameNumber) + 1);
+
+  return `<div class="draft-report-card">
+    <div class="draft-report-top">
+      <div class="draft-grade-badge ${gradeTone}" aria-label="Draft grade ${grade}">${grade}</div>
+      <div class="draft-report-head">
+        <div class="draft-report-title">${gradeLabel} · ${escapeHtml(ourName)}</div>
+        <p class="draft-report-verdict">${verdict}</p>
+      </div>
+    </div>
+    <div class="draft-report-kpis">
+      <div class="draft-report-kpi">
+        <span class="kpi-k">Final Win Chance</span>
+        <strong class="kpi-v">${ourPct.toFixed(1)}%</strong>
+      </div>
+      <div class="draft-report-kpi">
+        <span class="kpi-k">Comp Balance</span>
+        <strong class="kpi-v">${compScore}/100 · ${escapeHtml(ourComp.archetype || "Balanced")}</strong>
+      </div>
+      <div class="draft-report-kpi">
+        <span class="kpi-k">${thirdChipLabel}</span>
+        <strong class="kpi-v ${thirdChipCls}">${thirdChipVal}</strong>
+      </div>
+    </div>
+    <div class="draft-report-actions">
+      <button type="button" class="btn btn-gold btn-sm" data-report-action="next-game">Lock Picks → Game ${nextGame}</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-report-action="save-playbook">Save to Playbook</button>
+    </div>
+  </div>`;
+}
+
 function renderRecommendations(ev, expanded = false) {
   const list = document.getElementById("recommendationsList");
   const toggle = document.getElementById("showAllRecsBtn");
+  const callout = document.getElementById("coachCalloutBanner");
   const recs = ev.recommendations || [];
   const turn = ev.current_turn;
   const showAll = expanded && recs.length > 3;
@@ -996,21 +1129,31 @@ function renderRecommendations(ev, expanded = false) {
   toggle.setAttribute("aria-expanded", String(showAll));
   toggle.textContent = showAll ? "Top 3" : `Show all (${recs.length})`;
   list.classList.toggle("expanded", showAll);
+  list.classList.toggle("report-mode", Boolean(ev.is_complete));
   list.scrollTop = 0;
-  document.getElementById("advisorTitle").textContent = ev.is_complete ? "Draft complete" : `AI ${turn.action === "ban" ? "ban" : "pick"} calls · ${turn.slot}`;
-  document.getElementById("advisorSub").textContent = ev.is_complete ? "" : "Choose a call to lock it in";
-  if (ev.is_complete || !recs.length) {
-    list.innerHTML = ev.is_complete
-      ? `<div class="muted">Use <strong>Lock Picks → Next Game</strong> to carry these champions into the series lockouts.</div>`
-      : `<div class="muted">No recommended calls. Choose an available champion below.</div>`;
+  document.getElementById("advisorTitle").textContent = ev.is_complete ? "Coach Draft Grade (20/20)" : `AI ${turn.action === "ban" ? "ban" : "pick"} calls · ${turn.slot}`;
+  document.getElementById("advisorSub").textContent = ev.is_complete ? "Instant review backed by GRID pro data" : "Click a card to execute immediately";
+  if (ev.is_complete) {
+    if (callout) callout.innerHTML = "";
+    list.innerHTML = buildDraftReportCardHtml(ev);
     return;
   }
+  if (!recs.length) {
+    if (callout) callout.innerHTML = "";
+    list.innerHTML = `<div class="muted">No recommended calls. Choose an available champion below.</div>`;
+    return;
+  }
+
+  if (callout) callout.innerHTML = buildCoachCalloutHtml(ev, recs[0]);
 
   list.innerHTML = (showAll ? recs : recs.slice(0, 3)).map((r, index) => {
     const isBan = r.action === "ban";
     const isPinch = Boolean(r.pinch_alert);
-    const metric = isBan ? (isPinch ? "PINCH BAN" : `BAN · ${r.record}`) : `${r.delta_pp >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)} pp`;
-    const tags = (r.tags || []).map((tag) => {
+    const metric = isBan
+      ? (isPinch ? "PINCH BAN" : `BAN · ${r.record}`)
+      : `${Number(r.delta_pp) >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)}% Win`;
+    const evidence = buildCoachEvidence(r);
+    const tags = (r.tags || []).slice(0, 2).map((tag) => {
       const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
       return `<span class="rec-tag ${cls}">${escapeHtml(tag)}</span>`;
     }).join("");
@@ -1020,9 +1163,9 @@ function renderRecommendations(ev, expanded = false) {
         <span class="rec-body">
           <span class="rec-top">
             <span class="rec-name">${escapeHtml(r.champion)} <span class="role-tag">${escapeHtml(r.target_role)}</span></span>
-            <span class="rec-delta ${isBan ? (isPinch ? "pinch-tag" : "ban-tag") : ""}" title="${escapeHtml(isBan ? r.record : `${r.win_pct_if_picked}% if picked`)}">${escapeHtml(metric)}</span>
+            <span class="rec-delta ${isBan ? (isPinch ? "pinch-tag" : "ban-tag") : ""}" title="${escapeHtml(isBan ? r.record : `${r.win_pct_if_picked}% projected win chance`)}">${escapeHtml(metric)}</span>
           </span>
-          <span class="rec-reason" id="rec-reason-${index}" title="${escapeHtml(r.reason)}">${escapeHtml(r.reason)}</span>
+          <span class="rec-reason" id="rec-reason-${index}" title="${escapeHtml(r.reason)}">${evidence}</span>
           ${tags ? `<span class="rec-tags">${tags}</span>` : ""}
         </span>
       </button>
@@ -1124,9 +1267,16 @@ function renderDraftUI(ev) {
       const val = Math.abs(v) < 0.05 ? 0 : v;
       const sign = val > 0 ? "+" : "";
       const cls = val > 0.15 ? "pos" : val < -0.15 ? "neg" : "";
-      return `<span class="factor-pill ${cls}">${escapeHtml(labels[k] || k)}: ${sign}${val.toFixed(1)} pp</span>`;
+      return `<span class="factor-pill ${cls}">${escapeHtml(labels[k] || k)}: ${sign}${val.toFixed(1)}%</span>`;
     })
     .join("");
+  const fProv = document.getElementById("factorProvenance");
+  if (fProv) {
+    const totalGames = Number(state.bootstrap?.model_validation?.total_games) || 0;
+    const bGames = Number(blueTeam?.games) || 0;
+    const rGames = Number(redTeam?.games) || 0;
+    fProv.textContent = `Evidence: ${totalGames.toLocaleString()} GRID pro games · ${blueTeam?.name || "Blue"} (n=${bGames}) vs ${redTeam?.name || "Red"} (n=${rGames}) · ${ev.fearless_locked_count} Fearless locks`;
+  }
 
   // Game pills active state
   document.querySelectorAll("#gamePills .pill").forEach((b) => {
@@ -1369,7 +1519,8 @@ function renderChampGrid() {
       const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
       const role = escapeHtml(String(c.primary_role || c.roles?.[0] || "—").toUpperCase());
       const rate = Number(c.win_rate);
-      const winRate = Number(c.games) > 0 && Number.isFinite(rate) ? `${escapeHtml(rate)}% WR` : "— WR";
+      const games = Number(c.games) || 0;
+      const winRate = games > 0 && Number.isFinite(rate) ? `${escapeHtml(rate)}% · n=${escapeHtml(games)}` : "—";
       return `
         <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
           ${badge}
@@ -2222,6 +2373,21 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
   state.seriesLockedByGame = cloneDraftData(snapshot.seriesLockedByGame);
   state.gameNumber = snapshot.gameNumber;
   state.history = cloneDraftData(snapshot.history);
+  const game = d.games?.[gameIndex];
+  const lastStep = game?.timeline?.[game.timeline.length - 1];
+  const forkStepRow = game?.timeline?.find((step) => Number(step.step) === Number(targetStep) - 1);
+  state.proBenchmark = game && lastStep && Number.isFinite(Number(lastStep.blue_win_pct))
+    ? {
+        label: `G${game.game_number}${d.event ? ` (${d.event})` : ""}`,
+        blueTeamId: snapshot.blueTeamId,
+        redTeamId: snapshot.redTeamId,
+        gameNumber: snapshot.gameNumber,
+        forkStep: targetStep,
+        startBluePct: Number(forkStepRow?.blue_win_pct ?? lastStep.blue_win_pct),
+        actualFinalBluePct: Number(lastStep.blue_win_pct),
+        winnerSide: game.winner_side || "",
+      }
+    : null;
   updateFirstPickControls();
   resetDraftRenderBaseline();
 
@@ -2233,9 +2399,10 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
 
 /* ==================== SERIES REPLAY LOADER ==================== */
 
-async function loadC9Demo() {
-  const button = document.getElementById("liveDemoBtn");
-  if (button.disabled) return;
+async function loadC9Demo({ sparVsAi = false } = {}) {
+  const demoBtn = document.getElementById("liveDemoBtn");
+  const sparBtn = document.getElementById("sparDemoBtn");
+  if (demoBtn.disabled || sparBtn.disabled) return;
   cancelDraftAutomation();
   aiTurnPaused = false;
   state.aiCoachLog = [];
@@ -2243,11 +2410,14 @@ async function loadC9Demo() {
   const loadToken = ++demoLoadToken;
   const previousDraftRequest = ++draftEvalRequest;
   const status = document.getElementById("liveDemoStatus");
-  const defaultLabel = "⚡ C9 G4 Demo";
-  button.disabled = true;
-  button.textContent = "Loading Demo…";
+  const activeBtn = sparVsAi ? sparBtn : demoBtn;
+  const defaultDemoLabel = "⚡ C9 G4 Demo";
+  const defaultSparLabel = "⚔️ Spar G4 vs C9 AI";
+  demoBtn.disabled = true;
+  sparBtn.disabled = true;
+  activeBtn.textContent = sparVsAi ? "Starting AI Spar…" : "Loading Demo…";
   status.className = "live-demo-status";
-  status.textContent = "Loading Game 4 audit…";
+  status.textContent = sparVsAi ? "Loading Game 4 & warming up Cloud9 AI Coach…" : "Loading Game 4 audit…";
 
   try {
     let seriesId = "3000378";
@@ -2275,15 +2445,21 @@ async function loadC9Demo() {
       status.textContent = "Demo cancelled; your current selection was kept.";
       return;
     }
+    state.sparMode = sparVsAi ? "coach-blue" : "manual";
+    updateSparControls();
     await forkAuditAtStep(13, auditData, gameIndex);
     const lockCount = Object.values(state.seriesLockedByGame).reduce((total, champions) => total + champions.length, 0);
-    status.textContent = `Game 4 loaded · ${lockCount} Fearless locks · First pick: ${state.firstPickSide.toUpperCase()}.`;
+    status.textContent = sparVsAi
+      ? `Sparring vs Cloud9 Kia AI · 4 turns left — out-draft real G4!`
+      : `Game 4 loaded · ${lockCount} Fearless locks · First pick: ${state.firstPickSide.toUpperCase()}.`;
   } catch (error) {
     status.className = "live-demo-status error";
     status.textContent = `Demo unavailable: ${error.message || "audit could not be loaded"}`;
   } finally {
-    button.disabled = false;
-    button.textContent = defaultLabel;
+    demoBtn.disabled = false;
+    sparBtn.disabled = false;
+    demoBtn.textContent = defaultDemoLabel;
+    sparBtn.textContent = defaultSparLabel;
   }
 }
 
@@ -2347,8 +2523,9 @@ async function init() {
     .join("");
 
   const v = data.model_validation;
-  document.getElementById("modelAccBadge").textContent =
-    `Walk-Forward 2026 Acc: ${(v.model_accuracy * 100).toFixed(1)}% (Brier ${v.model_brier}, n=${v.test_games})`;
+  const accBadge = document.getElementById("modelAccBadge");
+  accBadge.textContent = `${(v.model_accuracy * 100).toFixed(1)}% Verified · n=${v.test_games} Pro Games ↗`;
+  accBadge.addEventListener("click", () => activateTab("methodology"));
 
   // Populate team selectors
   const teamOpts = data.teams
@@ -2487,7 +2664,8 @@ async function init() {
     state.history = [];
     await evaluateAndRenderDraft();
   });
-  document.getElementById("liveDemoBtn").addEventListener("click", loadC9Demo);
+  document.getElementById("liveDemoBtn").addEventListener("click", () => loadC9Demo({ sparVsAi: false }));
+  document.getElementById("sparDemoBtn").addEventListener("click", () => loadC9Demo({ sparVsAi: true }));
   document.getElementById("loadReplayBtn").addEventListener("click", loadSelectedReplay);
   document.getElementById("undoStepBtn").addEventListener("click", async () => {
     cancelDraftAutomation({ pauseAi: true });
@@ -2508,6 +2686,7 @@ async function init() {
     cancelDraftAutomation();
     aiTurnPaused = false;
     state.aiCoachLog = [];
+    state.proBenchmark = null;
     state.gameNumber = 1;
     state.firstPickSide = "blue";
     state.seriesLockedByGame = {};
@@ -2590,6 +2769,24 @@ async function init() {
     if (!button.hidden && state.lastEval) renderRecommendations(state.lastEval, button.getAttribute("aria-expanded") !== "true");
   });
   document.getElementById("recommendationsList").addEventListener("click", (event) => {
+    const reportBtn = event.target.closest("[data-report-action]");
+    if (reportBtn) {
+      if (reportBtn.dataset.reportAction === "next-game") {
+        document.getElementById("lockGameBtn").click();
+      } else if (reportBtn.dataset.reportAction === "save-playbook") {
+        const pbTab = document.getElementById("toolPlaybookTab");
+        if (pbTab) pbTab.click();
+        const nameInput = document.getElementById("scenarioNameInput");
+        if (nameInput && !nameInput.value.trim()) {
+          const bName = teamById(state.blueTeamId)?.name || "Blue";
+          const rName = teamById(state.redTeamId)?.name || "Red";
+          nameInput.value = `G${state.gameNumber} ${bName} vs ${rName} — Sparred Branch`;
+        }
+        nameInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+        nameInput?.focus();
+      }
+      return;
+    }
     const button = event.target.closest(".rec-main-action");
     if (button) applyDraftAction(button.dataset.champ, button.dataset.role);
   });

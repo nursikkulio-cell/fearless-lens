@@ -1438,6 +1438,162 @@ body {
   backdrop-filter: none;
 }
 
+/* Coach Clarity, Evidence Provenance & 60s AI Spar Grade */
+.btn-spar {
+  background: linear-gradient(115deg, rgba(66, 135, 245, 0.30), rgba(145, 90, 245, 0.30));
+  border-color: rgba(135, 168, 255, 0.48);
+  color: #f0f4ff;
+}
+.btn-spar:hover:not(:disabled) {
+  background: linear-gradient(115deg, rgba(84, 148, 255, 0.42), rgba(164, 108, 255, 0.42));
+  border-color: rgba(170, 196, 255, 0.70);
+}
+.stage-status-btn {
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.stage-status-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.30);
+  background: rgba(255, 255, 255, 0.13);
+}
+.factor-provenance {
+  margin-top: 7px;
+  color: var(--muted);
+  font: 500 10px var(--font-mono);
+  opacity: 0.88;
+}
+.coach-callout-banner:empty { display: none; }
+.coach-callout-banner { margin-bottom: 8px; }
+.coach-callout-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(114, 184, 255, 0.28);
+  background: rgba(56, 128, 232, 0.13);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.coach-callout-inner.ban {
+  border-color: rgba(242, 118, 134, 0.30);
+  background: rgba(226, 78, 98, 0.12);
+}
+.coach-callout-inner.pinch {
+  border-color: var(--gold-line);
+  background: var(--gold-dim);
+}
+.coach-callout-tag {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font: 700 9px var(--font-mono);
+  letter-spacing: 0.06em;
+  color: #fff;
+  white-space: nowrap;
+}
+.coach-callout-inner.pinch .coach-callout-tag {
+  background: rgba(235, 194, 110, 0.24);
+  color: var(--gold);
+}
+.coach-callout-text { min-width: 0; }
+.coach-callout-text strong { color: #fff; }
+
+.advisor-panel .rec-list.report-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+.advisor-panel .rec-list.report-mode + .ai-coach-log {
+  max-height: 215px;
+}
+.draft-report-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(140deg, rgba(64, 130, 245, 0.12), rgba(24, 28, 44, 0.55));
+}
+.draft-report-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.draft-grade-badge {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  font: 700 24px var(--font-display);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.draft-grade-badge.high {
+  color: #4ef0b5;
+  background: rgba(46, 213, 152, 0.18);
+  border-color: rgba(78, 240, 181, 0.45);
+}
+.draft-grade-badge.mid {
+  color: var(--gold);
+  background: var(--gold-dim);
+  border-color: var(--gold-line);
+}
+.draft-grade-badge.low {
+  color: var(--red);
+  background: var(--red-dim);
+  border-color: var(--red-line);
+}
+.draft-report-head { min-width: 0; }
+.draft-report-title {
+  font: 700 14px var(--font-display);
+  color: #fff;
+  margin-bottom: 3px;
+}
+.draft-report-verdict {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(230, 236, 246, 0.88);
+}
+.draft-report-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.draft-report-kpi {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(12, 16, 28, 0.42);
+  display: grid;
+  gap: 2px;
+}
+.draft-report-kpi .kpi-k {
+  font: 600 9px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.draft-report-kpi .kpi-v {
+  font: 700 11.5px var(--font-mono);
+  color: #fff;
+}
+.draft-report-kpi .kpi-v.pos { color: #4ef0b5; }
+.draft-report-kpi .kpi-v.neg { color: var(--red); }
+.draft-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 680px) {
+  .draft-report-kpis { grid-template-columns: minmax(0, 1fr); }
+  .coach-callout-inner { flex-wrap: wrap; }
+}
+
 @media (max-width: 1024px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); }
   .app-sidebar {
