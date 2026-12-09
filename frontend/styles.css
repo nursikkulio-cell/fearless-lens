@@ -1068,7 +1068,7 @@ body {
   border-radius: 9px;
   background: rgba(10, 12, 18, 0.62);
 }
-.champ-tile .tile-img img { object-fit: cover; object-position: center 20%; }
+.champ-tile .tile-img img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
 .champ-tile .tile-meta { display: grid; min-width: 0; gap: 3px; }
 .champ-tile .tile-name {
   width: 100%;
@@ -1114,6 +1114,330 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
+/* 30-Second Stage Cockpit (Progressive Disclosure) */
+.app-stage { padding: 16px 20px 24px; }
+.stage-header { padding: 0 0 10px; margin-bottom: 12px; }
+.winbar-card { padding: 11px 14px; margin-bottom: 12px; }
+.winbar-header { margin-bottom: 7px; }
+.winbar-card .draft-phase-strip {
+  grid-template-columns: 6fr 6fr 4fr 4fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.winbar-card .draft-phase-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+.winbar-card .draft-phase-label {
+  margin: 0;
+  font-size: 8.5px;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.winbar-card .draft-phase-pips { flex: 1; min-width: 0; gap: 2px; }
+.winbar-card .draft-step-pip { height: 11px; font-size: 7px; border-radius: 2px; }
+
+.winbar-factors-drawer { margin-top: 7px; text-align: center; }
+.winbar-factors-drawer > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--muted);
+  font: 600 10px var(--font-mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.winbar-factors-drawer > summary::-webkit-details-marker { display: none; }
+.winbar-factors-drawer > summary::after {
+  content: "▾";
+  font-size: 10px;
+  opacity: 0.8;
+  transition: transform 0.16s ease;
+}
+.winbar-factors-drawer[open] > summary::after { transform: rotate(180deg); }
+.winbar-factors-drawer > summary:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.09);
+}
+.winbar-factors-drawer .factor-strip { margin-top: 8px; }
+
+/* Sidebar Stage & Sim Drawer */
+.sidebar-drawer { padding: 11px 0; }
+.sidebar-drawer-toggle {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(245, 247, 250, 0.88);
+  font: 700 10.5px var(--font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.sidebar-drawer-toggle::-webkit-details-marker { display: none; }
+.sidebar-drawer-toggle::after {
+  content: "▾";
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 0.16s ease;
+}
+.sidebar-drawer[open] > .sidebar-drawer-toggle {
+  margin-bottom: 10px;
+  border-color: rgba(255, 255, 255, 0.20);
+  background: rgba(255, 255, 255, 0.08);
+}
+.sidebar-drawer[open] > .sidebar-drawer-toggle::after { transform: rotate(180deg); }
+.sidebar-drawer-toggle:hover { border-color: rgba(255, 255, 255, 0.22); }
+#stageOptionsHint {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gold-dim);
+  border: 1px solid var(--gold-line);
+  color: var(--gold);
+  font: 700 9px var(--font-mono);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  white-space: nowrap;
+}
+#stageOptionsHint:empty { display: none; }
+.sidebar-drawer .replay-box { margin-top: 10px; }
+.sidebar-drawer .quick-reset-actions { margin-top: 8px; }
+.sidebar-drawer .quick-reset-actions #resetSeriesBtn { grid-column: auto; }
+
+/* Decision-First Top-3 AI Coach Calls */
+.advisor-panel { padding: 10px 12px; }
+.advisor-panel .panel-head { margin-bottom: 8px; gap: 6px; }
+.advisor-panel .panel-head h3 { font-size: 13.5px; }
+.advisor-panel .panel-head .muted { font-size: 11px; }
+.advisor-panel .rec-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+@container (max-width: 395px) {
+  .advisor-panel .rec-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 280px) {
+  .advisor-panel .rec-list { grid-template-columns: minmax(0, 1fr); }
+}
+.advisor-panel .rec-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 7px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+.advisor-panel .rec-card:hover {
+  border-color: var(--blue);
+  background: rgba(255, 255, 255, 0.10);
+}
+.advisor-panel .rec-card.pinch-card {
+  border-color: var(--gold-line);
+  background: var(--gold-dim);
+}
+.advisor-panel .rec-main-action {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  padding-right: 18px;
+}
+.advisor-panel .champ-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 10px;
+}
+.advisor-panel .rec-body { display: grid; gap: 2px; min-width: 0; }
+.advisor-panel .rec-top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.advisor-panel .rec-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+.advisor-panel .rec-delta {
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.advisor-panel .rec-reason {
+  margin-top: 2px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.advisor-panel .rec-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+.advisor-panel .rec-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+}
+.advisor-panel .rec-info-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  font-size: 12px;
+  background: rgba(12, 16, 28, 0.65);
+}
+
+/* Zero-Noise Champion Picker Controls + Compact View */
+.picker-controls { display: grid; gap: 7px; margin-bottom: 9px; }
+.picker-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.picker-options .pill {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 10.5px;
+}
+.pill-group {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.pill-group .pill {
+  border-color: transparent;
+  background: transparent;
+  min-height: 22px;
+  padding: 2px 8px;
+}
+.pill-group .pill.active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #fff;
+}
+#pickerCount {
+  margin-left: auto;
+  font: 600 10px var(--font-mono);
+  white-space: nowrap;
+}
+.picker-empty {
+  grid-column: 1 / -1;
+  padding: 20px 10px;
+  text-align: center;
+}
+.champ-grid { max-height: 365px; }
+.champ-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+  max-height: 365px;
+}
+.champ-grid.compact .champ-tile {
+  padding: 4px;
+  gap: 4px;
+  border-radius: 10px;
+  text-align: center;
+}
+.champ-grid.compact .champ-tile .tile-img {
+  aspect-ratio: 1 / 1;
+  border-radius: 7px;
+}
+.champ-grid.compact .champ-tile .tile-name {
+  font-size: 9.5px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.champ-grid.compact .tile-details { display: none; }
+.champ-grid.compact .champ-tile .lock-pill { top: 6px; right: 6px; }
+
+/* Unified War Room Bottom Tools Dock */
+.warroom-tools-dock { padding: 12px 16px 16px; }
+.warroom-tool-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(12, 16, 28, 0.45);
+}
+.warroom-tool-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11.5px var(--font-display);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.warroom-tool-tab:hover { color: var(--text); }
+.warroom-tool-tab[aria-selected="true"] {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+#toolLockCount {
+  font: 700 10px var(--font-mono);
+  color: var(--gold);
+}
+.warroom-tool-panel[hidden] { display: none; }
+.warroom-tool-panel.playbook-card {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 @media (max-width: 1024px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); }
   .app-sidebar {
@@ -1125,8 +1449,8 @@ body {
     border-bottom: 1px solid rgba(255, 255, 255, 0.10);
     padding: 16px 20px;
   }
-  .app-sidebar > .brand { grid-column: 1 / -1; }
-  .app-sidebar > .sidebar-section:nth-of-type(4) { grid-row: span 2; }
+  .app-sidebar > .brand,
+  .app-sidebar > .sidebar-drawer { grid-column: 1 / -1; }
   .app-stage { padding: 18px 20px 24px; }
 }
 @media (max-width: 680px) {
@@ -1137,9 +1461,13 @@ body {
   .stage-header { align-items: flex-start; flex-direction: column; gap: 8px; padding-bottom: 10px; }
   .stage-title { font-size: 20px; }
   .stage-status-badges { justify-content: flex-start; }
+  .winbar-card .draft-phase-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nav-tabs { width: calc(100vw - 20px); max-width: calc(100vw - 20px); justify-content: flex-start; }
   .nav-tab { padding: 7px 10px; font-size: 11px; }
   .champ-grid { grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); max-height: 340px; }
+  .champ-grid.compact { grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); }
+  #pickerCount { margin-left: 0; flex-basis: 100%; }
+  .warroom-tool-tabs { border-radius: 16px; }
 }
 
 @media print {

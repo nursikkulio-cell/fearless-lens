@@ -67,6 +67,8 @@ const state = {
   lastEval: null,
   champRoleFilter: "ALL",
   champSearch: "",
+  availableOnly: true,
+  pickerView: "art",
   // Scouting tab state
   scoutTeamId: "",
   scoutSeason: "2026",
@@ -264,7 +266,18 @@ function isAiTurn(side) {
     (state.sparMode === "coach-red" && side === "blue");
 }
 
+function updateStageOptionsHint() {
+  const hint = document.getElementById("stageOptionsHint");
+  if (!hint) return;
+  hint.textContent = [
+    state.firstPickSide === "red" && "Red 1st",
+    state.sparMode !== "manual" && "AI Spar",
+    state.stageClockEnabled && "30s",
+  ].filter(Boolean).join(" · ");
+}
+
 function updateSparControls() {
+  updateStageOptionsHint();
   document.querySelectorAll("#sparModePills .pill").forEach((button) => {
     const active = button.dataset.sparmode === state.sparMode;
     button.classList.toggle("active", active);
@@ -322,6 +335,7 @@ function updateFirstPickControls() {
   const redHint = document.getElementById("redDraftHint");
   if (blueHint) blueHint.textContent = state.firstPickSide === "blue" ? "First Pick (B1)" : "Counter Pick (B5)";
   if (redHint) redHint.textContent = state.firstPickSide === "red" ? "First Pick (R1)" : "Counter Pick (R5)";
+  updateStageOptionsHint();
 }
 
 function cloneDraftData(value) {
@@ -818,6 +832,7 @@ function scheduleDraftAutomation(ev) {
     if (aiTurnPaused) return;
     const enemy = teamById(turn.side === "blue" ? state.blueTeamId : state.redTeamId)?.name || `${turn.side} side`;
     document.getElementById("advisorSub").textContent = `${enemy} AI Coach is thinking…`;
+    document.getElementById("showAllRecsBtn").hidden = true;
     document.getElementById("recommendationsList").innerHTML = `<div class="ai-thinking-banner">🤖 ${escapeHtml(enemy)} AI Coach is thinking…</div>`;
     const token = aiTurnToken;
     aiTurnTimer = setTimeout(async () => {
@@ -971,6 +986,51 @@ function compScoreGauge(value) {
   </svg>`;
 }
 
+function renderRecommendations(ev, expanded = false) {
+  const list = document.getElementById("recommendationsList");
+  const toggle = document.getElementById("showAllRecsBtn");
+  const recs = ev.recommendations || [];
+  const turn = ev.current_turn;
+  const showAll = expanded && recs.length > 3;
+  toggle.hidden = ev.is_complete || recs.length <= 3;
+  toggle.setAttribute("aria-expanded", String(showAll));
+  toggle.textContent = showAll ? "Top 3" : `Show all (${recs.length})`;
+  list.classList.toggle("expanded", showAll);
+  list.scrollTop = 0;
+  document.getElementById("advisorTitle").textContent = ev.is_complete ? "Draft complete" : `AI ${turn.action === "ban" ? "ban" : "pick"} calls · ${turn.slot}`;
+  document.getElementById("advisorSub").textContent = ev.is_complete ? "" : "Choose a call to lock it in";
+  if (ev.is_complete || !recs.length) {
+    list.innerHTML = ev.is_complete
+      ? `<div class="muted">Use <strong>Lock Picks → Next Game</strong> to carry these champions into the series lockouts.</div>`
+      : `<div class="muted">No recommended calls. Choose an available champion below.</div>`;
+    return;
+  }
+
+  list.innerHTML = (showAll ? recs : recs.slice(0, 3)).map((r, index) => {
+    const isBan = r.action === "ban";
+    const isPinch = Boolean(r.pinch_alert);
+    const metric = isBan ? (isPinch ? "PINCH BAN" : `BAN · ${r.record}`) : `${r.delta_pp >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)} pp`;
+    const tags = (r.tags || []).map((tag) => {
+      const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
+      return `<span class="rec-tag ${cls}">${escapeHtml(tag)}</span>`;
+    }).join("");
+    return `<div class="rec-card ${isPinch ? "pinch-card" : ""}">
+      <button type="button" class="rec-main-action" data-champ="${escapeHtml(r.champion)}" data-role="${escapeHtml(r.target_role || "")}" aria-label="${isBan ? "Ban" : "Pick"} ${escapeHtml(r.champion)}" aria-describedby="rec-reason-${index}">
+        ${renderAvatarHtml(r.champion)}
+        <span class="rec-body">
+          <span class="rec-top">
+            <span class="rec-name">${escapeHtml(r.champion)} <span class="role-tag">${escapeHtml(r.target_role)}</span></span>
+            <span class="rec-delta ${isBan ? (isPinch ? "pinch-tag" : "ban-tag") : ""}" title="${escapeHtml(isBan ? r.record : `${r.win_pct_if_picked}% if picked`)}">${escapeHtml(metric)}</span>
+          </span>
+          <span class="rec-reason" id="rec-reason-${index}" title="${escapeHtml(r.reason)}">${escapeHtml(r.reason)}</span>
+          ${tags ? `<span class="rec-tags">${tags}</span>` : ""}
+        </span>
+      </button>
+      <button type="button" class="rec-info-btn" data-profile-champion="${escapeHtml(r.champion)}" title="Inspect ${escapeHtml(r.champion)} matchups &amp; synergies" aria-label="Inspect ${escapeHtml(r.champion)} profile">ⓘ</button>
+    </div>`;
+  }).join("");
+}
+
 function renderDraftUI(ev) {
   updateAmbientSplash(ev);
   const blueTeam = teamById(state.blueTeamId);
@@ -995,7 +1055,6 @@ function renderDraftUI(ev) {
   document.getElementById("pinchBlueTitle").textContent = `${blueTeam?.name || "Blue"} Pool Health`;
   document.getElementById("pinchRedTitle").textContent = `${redTeam?.name || "Red"} Pool Health`;
   updateFirstPickControls();
-  document.getElementById("advisorSub").textContent = "Click any recommendation to execute the turn";
 
   const pred = ev.prediction;
   document.getElementById("wbBlueElo").textContent = `Elo ${pred.blue_elo}`;
@@ -1189,51 +1248,8 @@ function renderDraftUI(ev) {
 
   // Render AI Recommendations
   document.getElementById("fearlessLockedBadge").textContent = `${ev.fearless_locked_count} Fearless Locked`;
-  const recList = document.getElementById("recommendationsList");
-  if (ev.is_complete) {
-    recList.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:10px 0;">Draft complete! Click <strong>Lock Picks &rarr; Next Game</strong> above to lock all 10 champions under Hard Fearless rules and simulate Game ${Math.min(5, state.gameNumber + 1)}.</div>`;
-  } else {
-    const t = ev.current_turn;
-    document.getElementById("advisorTitle").textContent =
-      t.action === "ban"
-        ? `Top AI Ban Targets for ${t.side.toUpperCase()} (${t.slot})`
-        : `Top AI Pick Recommendations for ${t.side.toUpperCase()} (${t.slot})`;
-
-    recList.innerHTML = (ev.recommendations || [])
-      .map((r) => {
-        const isPinch = Boolean(r.pinch_alert);
-        const metricHtml =
-          r.action === "ban"
-            ? `<span class="rec-delta ${isPinch ? "pinch-tag" : "ban-tag"}">${isPinch ? "PINCH BAN" : `BAN · ${escapeHtml(r.record)}`}</span>`
-            : `<span class="rec-delta">${r.delta_pp >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)} pp (${escapeHtml(r.win_pct_if_picked)}%)</span>`;
-        const tagHtml = (r.tags || []).length
-          ? `<div class="rec-tags">${r.tags.map((tag) => {
-              const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
-              return `<span class="rec-tag ${cls}">${escapeHtml(tag)}</span>`;
-            }).join("")}</div>`
-          : "";
-        return `
-          <div class="rec-card ${isPinch ? "pinch-card" : ""}">
-            <button type="button" class="rec-main-action" data-champ="${escapeHtml(r.champion)}" data-role="${escapeHtml(r.target_role || "")}" aria-label="${r.action === "ban" ? "Ban" : "Pick"} ${escapeHtml(r.champion)}">
-              ${renderAvatarHtml(r.champion)}
-              <div class="rec-body">
-                <div class="rec-top">
-                  <span class="rec-name">${escapeHtml(r.champion)} <span class="role-tag">${escapeHtml(r.target_role)}</span></span>
-                  ${metricHtml}
-                </div>
-                <div class="rec-reason">${escapeHtml(r.reason)}</div>
-                ${tagHtml}
-              </div>
-            </button>
-            <button type="button" class="rec-info-btn" data-profile-champion="${escapeHtml(r.champion)}" title="Inspect ${escapeHtml(r.champion)} matchups &amp; synergies" aria-label="Inspect ${escapeHtml(r.champion)} profile">ⓘ</button>
-          </div>`;
-      })
-      .join("");
-
-    recList.querySelectorAll(".rec-main-action").forEach((btn) => {
-      btn.addEventListener("click", () => applyDraftAction(btn.dataset.champ, btn.dataset.role));
-    });
-  }
+  document.getElementById("toolLockCount").textContent = `(${ev.fearless_locked_count})`;
+  renderRecommendations(ev);
 
   // Render Champion Picker Grid
   renderChampGrid();
@@ -1321,17 +1337,35 @@ function renderChampGrid() {
   const q = state.champSearch.trim().toLowerCase();
   const roleF = state.champRoleFilter;
 
-  const list = (state.bootstrap?.champions || []).filter((c) => {
+  const matches = (state.bootstrap?.champions || []).filter((c) => {
     if (q && !c.name.toLowerCase().includes(q)) return false;
     if (roleF !== "ALL" && !c.roles.includes(roleF)) return false;
     return true;
   });
 
+  const complete = state.history.length >= 20;
+  const locked = matches.filter((c) => lockedSet.has(c.name)).length;
+  const available = matches.filter((c) => !lockedSet.has(c.name) && !usedSet.has(c.name));
+  const used = matches.length - locked - available.length;
+  const suffix = state.availableOnly ? " hidden" : "";
+  document.getElementById("pickerCount").textContent = [
+    `${complete ? 0 : available.length} available`,
+    locked && `${locked} locked${suffix}`,
+    used && `${used} used${suffix}`,
+  ].filter(Boolean).join(" · ");
+
+  const compact = state.pickerView === "compact";
+  grid.classList.toggle("compact", compact);
+  const list = !state.availableOnly ? matches : complete ? [] : available;
+  if (!list.length) {
+    grid.innerHTML = `<p class="muted picker-empty">${complete ? "Draft complete." : "No matching champions. Try another filter or turn off Available Only."}</p>`;
+    return;
+  }
   grid.innerHTML = list
     .map((c) => {
       const isLocked = lockedSet.has(c.name);
       const isUsed = usedSet.has(c.name);
-      const disabled = isLocked || isUsed || state.history.length >= 20;
+      const disabled = isLocked || isUsed || complete;
       const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
       const role = escapeHtml(String(c.primary_role || c.roles?.[0] || "—").toUpperCase());
       const rate = Number(c.win_rate);
@@ -1339,7 +1373,7 @@ function renderChampGrid() {
       return `
         <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
           ${badge}
-          <span class="tile-img" aria-hidden="true"><img src="${champSplashUrl(c.name)}" alt="" data-portrait="${champImgUrl(c.name)}" data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
+          <span class="tile-img" aria-hidden="true"><img src="${compact ? champImgUrl(c.name) : champSplashUrl(c.name)}" alt="" ${compact ? "" : `data-portrait="${champImgUrl(c.name)}"`} data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
           <span class="tile-meta">
             <span class="tile-name" title="${escapeHtml(`${c.name} (${(c.roles || []).join("/")})`)}">${escapeHtml(c.name.toUpperCase())}</span>
             <span class="tile-details"><span class="tile-role">${role}</span><span class="tile-wr">${winRate}</span></span>
@@ -2290,6 +2324,21 @@ async function loadSelectedReplay() {
 
 /* ==================== BOOTSTRAP & EVENTS ==================== */
 
+function wireTabList(tabs, select) {
+  tabs.forEach((btn, index) => {
+    btn.addEventListener("click", () => select(btn));
+    btn.addEventListener("keydown", (event) => {
+      const next = event.key === "ArrowRight" ? (index + 1) % tabs.length
+        : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
+          : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+      if (next < 0) return;
+      event.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
+}
+
 async function init() {
   const data = await apiGet("/api/bootstrap");
   state.bootstrap = data;
@@ -2338,24 +2387,19 @@ async function init() {
   });
 
   // Tab navigation
-  document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      activateTab(btn.dataset.tab);
-      if (btn.dataset.tab === "audit") await loadAndRenderAudit();
-      if (btn.dataset.tab === "scouting") await loadAndRenderScouting();
-      if (btn.dataset.tab === "brief") await loadAndRenderBrief();
-    });
-    btn.addEventListener("keydown", (event) => {
-      const tabs = Array.from(document.querySelectorAll(".nav-tab"));
-      const index = tabs.indexOf(btn);
-      const next = event.key === "ArrowRight" ? (index + 1) % tabs.length
-        : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
-          : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
-      if (next >= 0) {
-        event.preventDefault();
-        tabs[next].focus();
-        tabs[next].click();
-      }
+  wireTabList(document.querySelectorAll(".nav-tab"), async (btn) => {
+    activateTab(btn.dataset.tab);
+    if (btn.dataset.tab === "audit") await loadAndRenderAudit();
+    if (btn.dataset.tab === "scouting") await loadAndRenderScouting();
+    if (btn.dataset.tab === "brief") await loadAndRenderBrief();
+  });
+  const toolTabs = document.querySelectorAll(".warroom-tool-tab");
+  wireTabList(toolTabs, (selected) => {
+    toolTabs.forEach((tab) => {
+      const active = tab === selected;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
     });
   });
 
@@ -2541,6 +2585,30 @@ async function init() {
   });
 
   // Champion search & role filters
+  document.getElementById("showAllRecsBtn").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    if (!button.hidden && state.lastEval) renderRecommendations(state.lastEval, button.getAttribute("aria-expanded") !== "true");
+  });
+  document.getElementById("recommendationsList").addEventListener("click", (event) => {
+    const button = event.target.closest(".rec-main-action");
+    if (button) applyDraftAction(button.dataset.champ, button.dataset.role);
+  });
+  document.getElementById("hideLockedToggle").addEventListener("click", (event) => {
+    state.availableOnly = !state.availableOnly;
+    event.currentTarget.classList.toggle("active", state.availableOnly);
+    event.currentTarget.setAttribute("aria-pressed", String(state.availableOnly));
+    renderChampGrid();
+  });
+  const viewButtons = document.querySelectorAll("#pickerViewToggle [data-picker-view]");
+  viewButtons.forEach((btn) => btn.addEventListener("click", () => {
+    if (state.pickerView === btn.dataset.pickerView) return;
+    state.pickerView = btn.dataset.pickerView;
+    viewButtons.forEach((view) => {
+      view.classList.toggle("active", view === btn);
+      view.setAttribute("aria-pressed", String(view === btn));
+    });
+    renderChampGrid();
+  }));
   document.getElementById("champSearchInput").addEventListener("input", (e) => {
     state.champSearch = e.target.value;
     renderChampGrid();
