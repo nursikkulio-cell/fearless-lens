@@ -169,6 +169,7 @@
               <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
             </div>
             <div class="champ-picker-panel">
+              <div id="turnActionBanner" class="turn-action-banner" aria-live="polite"></div>
               <div class="picker-controls">
                 <input id="champSearchInput" type="text" placeholder="Search champions…" aria-label="Search champions" />
                 <div class="role-filters" id="champRoleFilters">
@@ -185,6 +186,12 @@
                     <button type="button" class="pill active" data-picker-view="art" aria-pressed="true" aria-controls="champGrid">Art</button>
                     <button type="button" class="pill" data-picker-view="compact" aria-pressed="false" aria-controls="champGrid">Compact</button>
                   </div>
+                  <select id="champSortSelect" class="picker-sort-select" aria-label="Sort champions">
+                    <option value="ai" selected>Sort: Best Fit (AI)</option>
+                    <option value="popular">Sort: Pro Presence</option>
+                    <option value="winrate">Sort: Win Rate</option>
+                    <option value="name">Sort: A–Z</option>
+                  </select>
                   <span id="pickerCount" class="muted" aria-live="polite"></span>
                 </div>
               </div>

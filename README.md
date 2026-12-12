@@ -16,7 +16,7 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
    - **Draft Playbook & Draft Tree Comparator (`Branch A vs Branch B`):** save BO3/BO5 draft branches, coach notes, and Fearless lockouts locally (`localStorage`) with one-click **Load / Delete**, **Export / Import JSON**, and side-by-side **Branch A vs Branch B** comparison (Win% EV delta, Comp Balance scores, factor breakdown, unique picks diff, plus one-click **`Compare Demo Branches`**).
    - **Fearless Pool-Pinch Radar:** detects enemy and ally roles collapsing in Games 3–5 when proven comfort pools drop to ≤1–2 champions.
    - **Live Stage Simulator (`⚔️ Spar G4 vs C9 AI` + `⏱ 30s Stage Shot Clock` + `Coach Draft Grade`):** one-click 60-second Game 4 sparring challenge (`POST /api/draft/ai-move`) letting any coach, judge, or booth fan play out the final 4 clutch Fearless turns against Cloud9's GRID-trained AI Coach and receive an instant **`S / A / B / C` Coach Draft Grade** benchmarked directly against the actual LCS Split 3 Game 4 pro draft.
-   - **Broadcast Splash Pick Cards & 20-Step Phase Timeline:** official Riot Splash Art horizontal banners (`156/156` verified HTTP 200) with directional contrast scrims, lock-in motion, live win-probability delta badge (`Blue +2.7 pp`), 20-step phase strip (`BAN P1 · PICK P1 · BAN P2 · PICK P2`), and one-click **`⚡ C9 G4 Demo`** button jumping straight into LCS Split 3 Game 4 with 30 Fearless lockouts.
+   - **Zero-Ambiguity Turn Banner & AI-Sorted Champion Grid (`Sort: Best Fit (AI)`):** color-coded **`🚫 BAN PHASE`** (crimson) vs **`✅ PICK PHASE`** (blue/red) banners with hover action overlays, `Available Only` Fearless filtering (default ON), `Art` (`16:10` Splash) / `Compact` switcher, and live model ranking (`candidate_rankings`) sorting all available champions best → worst with exact **`+Δ%`** win-chance or **`🔥 PINCH` / `BAN 99`** threat badges directly on every card.
    - **Pro BO5 Series Replay Loader:** jump straight into real 2026 BO5 decider games (e.g., LCS Split 3) with prior-game picks pre-locked.
 
 2. **Post-Series Draft Audit & Counterfactual Fork**
@@ -40,15 +40,17 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 ## Built with JetBrains Tools
 
-This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 13-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`35/35 pytest`).
+This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 13-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`37/37 pytest`).
 
-![FearlessLens 30-Second Stage Cockpit & Riot VisionOS Frosted Glass War Room](docs/images/visionos_glass_redesign.png)
+![FearlessLens 30-Second Stage Cockpit — PICK Phase Banner & AI-Ranked 16:10 Splash Grid](docs/images/visionos_glass_redesign.png)
 
 ![FearlessLens 60-Second Spar G4 vs Cloud9 AI Coach Draft Grade (20/20)](docs/images/coach_draft_grade.png)
 
+![FearlessLens Walk-Forward ML Validation, Calibration Curve & 95% Bootstrap CI](docs/images/ml_calibration_validation.png)
+
 ![FearlessLens Post-Series Draft Audit](docs/images/draft_audit_v2.png)
 
-## Walk-Forward ML Validation (Zero Leakage)
+## Walk-Forward ML Validation & Statistical Significance (Zero Leakage)
 
 Evaluated chronologically on the final 25% of valid pro matches (**387 out-of-sample 2026 games**, Feb–Oct 2026), computing every feature strictly from prior games:
 
@@ -59,9 +61,12 @@ Evaluated chronologically on the final 25% of valid pro matches (**387 out-of-sa
 | HistGradientBoosting (depth=3) | 61.8% | 0.2251 | 0.6432 | 0.6739 |
 | Team + Player Elo Baseline | 61.5% | 0.2272 | 0.6499 | 0.6681 |
 
-## Quickstart (Using Local GRID Starter Clone)
+- **95% Paired Bootstrap CI vs Elo Baseline (`2,000` resamples, `n=387`):** **`+4.4 pp`** accuracy lift (`95% CI [+1.3, +7.5]`, beats Elo in **`99.7%`** of resamples); **`+0.0073`** Brier improvement (`95% CI [+0.0015, +0.0130]`, beats Elo in **`99.3%`** of resamples); **Expected Calibration Error (`ECE`) = `4.9%`** across 5 equal-frequency quintiles (`n=77–78`/bin).
+- **Hard Fearless Series-Depth Validation:** Our largest out-of-sample edge over Elo occurs in deep Fearless games (**Game 3–5, `n=105`: `64.8%` vs `59.0%` Elo, `+5.7 pp`**, Brier `0.2216` vs `0.2330`), alongside Game 1 (`n=152`: `63.8%` vs `58.6%`, `+5.3 pp`) and Game 2 (`n=130`: `69.2%` vs `66.9%`, `+2.3 pp`).
 
-> **Data License Compliance:** Proprietary GRID data is **never** committed to this repository. Clone `stl-hackathon-2026-grid-starter` alongside this project and point `STL_DATA_DIR` at it.
+## Quickstart & GRID Data Terms Compliance
+
+> **GRID Data Governance (Sky's The Limit Hackathon 2026):** All statistical and machine-learning modeling uses exclusively the official approved [`stl-hackathon-2026-grid-starter`](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter) dataset under Cloud9 × GRID hackathon terms. Proprietary GRID files are **never** committed to this repository (loaded locally via `STL_DATA_DIR` or ephemerally during cloud Docker builds and immediately purged after ETL). Any production deployment beyond the hackathon would require a standard commercial GRID data agreement.
 
 ```bash
 # 1. Clone GRID data sibling folder (sparse LoL + meta only, ~360 MB)

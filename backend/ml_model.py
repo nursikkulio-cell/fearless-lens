@@ -260,6 +260,7 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
     X_all: list[list[float]] = []
     y_all: list[int] = []
     dates: list[str] = []
+    game_numbers: list[int] = []
 
     for g in games:
         blue_pl = [p for p in g["players"] if p["side"] == "blue"]
@@ -268,6 +269,7 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
         X_all.append(feats)
         y_all.append(1 if g["winner_side"] == "blue" else 0)
         dates.append(g["started_at"])
+        game_numbers.append(int(g.get("game_number", 1) or 1))
         tracker.update(g)
 
     X = np.array(X_all, dtype=float)
@@ -328,6 +330,85 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
     blue_prior = float(np.mean(y_train))
     prior_probs = np.full_like(probs, blue_prior)
 
+    # 1. Reliability / Calibration Curve (5 equal-frequency quintile bins on held-out 2026 games)
+    order = np.argsort(probs)
+    n_bins = min(5, max(1, len(probs) // 10))
+    calibration_bins: list[dict[str, Any]] = []
+    ece = 0.0
+    for idx_bin in np.array_split(order, n_bins):
+        if len(idx_bin) == 0:
+            continue
+        p_bin = probs[idx_bin]
+        y_bin = y_test[idx_bin]
+        pred_mean = float(np.mean(p_bin))
+        actual_rate = float(np.mean(y_bin))
+        ece += (len(idx_bin) / max(1, len(y_test))) * abs(pred_mean - actual_rate)
+        calibration_bins.append(
+            {
+                "label": f"{round(float(np.min(p_bin)) * 100)}–{round(float(np.max(p_bin)) * 100)}%",
+                "pred_pct": round(pred_mean * 100.0, 1),
+                "actual_pct": round(actual_rate * 100.0, 1),
+                "n": int(len(idx_bin)),
+            }
+        )
+
+    # 2. Paired Bootstrap 95% CI vs Elo-Only Baseline (deterministic seed, 2,000 resamples)
+    rng = np.random.default_rng(42)
+    n_test = len(y_test)
+    model_hit = ((probs >= 0.5) == y_test).astype(float)
+    elo_hit = ((elo_probs >= 0.5) == y_test).astype(float)
+    model_sq = (probs - y_test) ** 2
+    elo_sq = (elo_probs - y_test) ** 2
+    eps = 1e-12
+    p_clip = np.clip(probs, eps, 1.0 - eps)
+    e_clip = np.clip(elo_probs, eps, 1.0 - eps)
+    model_ll_vec = -(y_test * np.log(p_clip) + (1 - y_test) * np.log(1.0 - p_clip))
+    elo_ll_vec = -(y_test * np.log(e_clip) + (1 - y_test) * np.log(1.0 - e_clip))
+
+    if n_test > 0:
+        boot_idx = rng.integers(0, n_test, size=(2000, n_test))
+        acc_diffs = (model_hit[boot_idx].mean(axis=1) - elo_hit[boot_idx].mean(axis=1)) * 100.0
+        brier_gains = elo_sq[boot_idx].mean(axis=1) - model_sq[boot_idx].mean(axis=1)
+        ll_gains = elo_ll_vec[boot_idx].mean(axis=1) - model_ll_vec[boot_idx].mean(axis=1)
+        bootstrap_ci = {
+            "resamples": 2000,
+            "acc_diff_pp": round(float((model_hit.mean() - elo_hit.mean()) * 100.0), 2),
+            "acc_ci_low_pp": round(float(np.percentile(acc_diffs, 2.5)), 2),
+            "acc_ci_high_pp": round(float(np.percentile(acc_diffs, 97.5)), 2),
+            "p_beats_elo_acc": round(float(np.mean(acc_diffs > 0.0)), 4),
+            "brier_gain": round(float(elo_sq.mean() - model_sq.mean()), 4),
+            "brier_ci_low": round(float(np.percentile(brier_gains, 2.5)), 4),
+            "brier_ci_high": round(float(np.percentile(brier_gains, 97.5)), 4),
+            "p_beats_elo_brier": round(float(np.mean(brier_gains > 0.0)), 4),
+            "logloss_gain": round(float(elo_ll_vec.mean() - model_ll_vec.mean()), 4),
+            "logloss_ci_low": round(float(np.percentile(ll_gains, 2.5)), 4),
+            "logloss_ci_high": round(float(np.percentile(ll_gains, 97.5)), 4),
+        }
+    else:
+        bootstrap_ci = {}
+
+    # 3. Series-Context Accuracy Breakdown (Game 1 vs Game 2 vs Fearless Game 3-5)
+    test_gnums = np.array(game_numbers[split:], dtype=int)
+    series_game_splits: list[dict[str, Any]] = []
+    for label, mask in (
+        ("Game 1 (Fresh Pool)", test_gnums == 1),
+        ("Game 2 (10 Locked)", test_gnums == 2),
+        ("Game 3–5 (Fearless Deep)", test_gnums >= 3),
+    ):
+        cnt = int(np.sum(mask))
+        if cnt == 0:
+            continue
+        series_game_splits.append(
+            {
+                "label": label,
+                "n": cnt,
+                "model_accuracy": round(float(np.mean((probs[mask] >= 0.5) == y_test[mask])), 4),
+                "elo_accuracy": round(float(np.mean((elo_probs[mask] >= 0.5) == y_test[mask])), 4),
+                "model_brier": round(float(brier_score_loss(y_test[mask], probs[mask])), 4),
+                "elo_brier": round(float(brier_score_loss(y_test[mask], elo_probs[mask])), 4),
+            }
+        )
+
     metrics = {
         "total_games": len(games),
         "warmup_games": warmup,
@@ -338,12 +419,16 @@ def train_and_evaluate(games: list[dict[str, Any]]) -> dict[str, Any]:
         "model_brier": ablation[0]["brier"],
         "model_logloss": ablation[0]["logloss"],
         "model_auc": ablation[0]["auc"],
+        "model_ece": round(float(ece), 4),
         "elo_only_accuracy": ablation[3]["accuracy"],
         "elo_only_brier": ablation[3]["brier"],
         "elo_only_logloss": ablation[3]["logloss"],
         "blue_prior_rate": round(blue_prior, 4),
         "blue_prior_brier": round(float(brier_score_loss(y_test, prior_probs)), 4),
         "ablation": ablation,
+        "calibration_bins": calibration_bins,
+        "bootstrap_ci_vs_elo": bootstrap_ci,
+        "series_game_splits": series_game_splits,
     }
 
     # Final production model fit on all post-warmup games

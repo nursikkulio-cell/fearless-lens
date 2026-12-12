@@ -204,6 +204,10 @@ Even after the VisionOS visual overhaul, a candid usability critique from the co
 
 ![FearlessLens 60-Second Game 4 Sparring vs Cloud9 AI Coach — instant Coach Draft Grade (20/20) vs actual LCS pro draft](docs/images/coach_draft_grade.png)
 
+- **Zero-Ambiguity Turn Banner, AI-Ranked Champion Grid & Statistical Rigor:** Added color-coded **`🚫 BAN PHASE`** vs **`✅ PICK PHASE`** banners with hover overlays (`🚫 BAN` / `+ PICK`), backend full-pool counterfactual `candidate_rankings` (`5.5 ms` BAN / `33.7 ms` PICK) powering default **`Sort: Best Fit (AI)`** with live `+Δ%` / `🔥 PINCH` / `BAN 99` badges on every champion card, plus a **Reliability Calibration SVG Curve (`ECE = 4.9%`)**, **95% Paired Bootstrap CI vs Elo** (`+4.4 pp [1.3, +7.5]`, beats Elo `99.7%`), and **Game 1 / Game 2 / Deep Fearless Game 3–5 (`+5.7 pp`)** series-depth validation on `ML & Data` (**37/37 pytest** green, `0` console errors).
+
+![FearlessLens Walk-Forward ML Calibration Curve, 95% Bootstrap CI & Fearless Series-Depth Validation](docs/images/ml_calibration_validation.png)
+
 ---
 
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
@@ -217,7 +221,7 @@ Even after the VisionOS visual overhaul, a candid usability critique from the co
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 35 automated backend/API/ML/security/telemetry/AI-coach/notebook regression tests verified inside PyCharm & JetBrains Air.
+- `tests/test_engine.py` — 37 automated backend/API/ML/calibration/ranking/security/telemetry/AI-coach/notebook regression tests verified inside PyCharm & JetBrains Air.
 - `notebooks/fearless_macro_research.ipynb` — Reproducible quantitative research notebook for PyCharm Scientific / JetBrains DataSpell (zero raw GRID data committed).
 - `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

@@ -848,3 +848,67 @@ def test_research_notebook_structure_and_syntax():
         src = "".join(cell.get("source") or [])
         assert src.strip()
         compile(src, f"fearless_macro_research.ipynb#cell-{idx}", "exec")
+
+
+def test_ml_validation_calibration_ci_and_series_splits(client):
+    response = client.get("/api/bootstrap")
+    assert response.status_code == 200
+    val = response.json()["model_validation"]
+
+    bins = val.get("calibration_bins") or []
+    assert len(bins) == 5
+    assert sum(b["n"] for b in bins) == val["test_games"]
+    assert 0.0 <= val["model_ece"] < 0.12
+
+    ci = val.get("bootstrap_ci_vs_elo") or {}
+    assert ci["resamples"] == 2000
+    assert ci["acc_ci_low_pp"] > 0.0
+    assert ci["brier_ci_low"] > 0.0
+    assert ci["p_beats_elo_acc"] > 0.95
+
+    splits = val.get("series_game_splits") or []
+    assert len(splits) == 3
+    assert sum(s["n"] for s in splits) == val["test_games"]
+    deep = next(s for s in splits if "3–5" in s["label"])
+    assert deep["model_accuracy"] > deep["elo_accuracy"]
+
+
+def test_draft_evaluate_candidate_rankings_ban_and_pick(client, engine):
+    opponent_id = engine.list_teams()[1]["team_id"]
+    base = {
+        "blue_team_id": "47351",
+        "red_team_id": opponent_id,
+        "fearless_locked": ["Ahri", "Lee Sin"],
+        "blue_bans": ["Azir"],
+        "red_bans": ["Vi"],
+    }
+    ban_res = client.post("/api/draft/evaluate", json={**base, "step_index": 2})
+    assert ban_res.status_code == 200
+    ban_data = ban_res.json()
+    ban_ranks = ban_data["candidate_rankings"]
+    assert len(ban_ranks) == len(engine.champions) - 4
+    assert "Ahri" not in ban_ranks and "Azir" not in ban_ranks
+    assert sorted(v["rank"] for v in ban_ranks.values()) == list(range(1, len(ban_ranks) + 1))
+    top_ban_rec = ban_data["recommendations"][0]["champion"]
+    assert ban_ranks[top_ban_rec]["rank"] == 1
+    assert ban_ranks[top_ban_rec]["action"] == "ban"
+    assert 0 <= ban_ranks[top_ban_rec]["threat"] <= 99
+
+    pick_res = client.post(
+        "/api/draft/evaluate",
+        json={
+            **base,
+            "blue_bans": ["Azir", "Gnar", "Orianna"],
+            "red_bans": ["Vi", "Rumble", "Sejuani"],
+            "step_index": 6,
+        },
+    )
+    assert pick_res.status_code == 200
+    pick_data = pick_res.json()
+    pick_ranks = pick_data["candidate_rankings"]
+    assert len(pick_ranks) == len(engine.champions) - 8
+    assert sorted(v["rank"] for v in pick_ranks.values()) == list(range(1, len(pick_ranks) + 1))
+    top_pick_rec = pick_data["recommendations"][0]["champion"]
+    assert pick_ranks[top_pick_rec]["rank"] == 1
+    assert pick_ranks[top_pick_rec]["action"] == "pick"
+    assert isinstance(pick_ranks[top_pick_rec]["delta_pp"], (int, float))

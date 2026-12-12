@@ -69,6 +69,7 @@ const state = {
   champSearch: "",
   availableOnly: true,
   pickerView: "art",
+  champSort: "ai",
   proBenchmark: null,
   // Scouting tab state
   scoutTeamId: "",
@@ -1399,6 +1400,7 @@ function renderDraftUI(ev) {
   // Render AI Recommendations
   document.getElementById("fearlessLockedBadge").textContent = `${ev.fearless_locked_count} Fearless Locked`;
   document.getElementById("toolLockCount").textContent = `(${ev.fearless_locked_count})`;
+  renderTurnActionBanner(ev, blueTeam, redTeam);
   renderRecommendations(ev);
 
   // Render Champion Picker Grid
@@ -1480,12 +1482,45 @@ async function addManualFearlessLock() {
   await evaluateAndRenderDraft();
 }
 
+function renderTurnActionBanner(ev, blueTeam, redTeam) {
+  const banner = document.getElementById("turnActionBanner");
+  const advisor = document.querySelector(".advisor-panel");
+  const picker = document.querySelector(".champ-picker-panel");
+  if (!banner) return;
+  const turn = ev?.current_turn;
+  const modeCls = ev?.is_complete
+    ? "mode-complete"
+    : turn?.action === "ban"
+      ? "mode-ban"
+      : turn?.side === "red"
+        ? "mode-pick-red"
+        : "mode-pick-blue";
+  [banner, advisor, picker].forEach((el) => {
+    if (!el) return;
+    el.classList.remove("mode-ban", "mode-pick-blue", "mode-pick-red", "mode-complete");
+    el.classList.add(modeCls);
+  });
+  if (ev?.is_complete || !turn) {
+    banner.innerHTML = `<span class="turn-mode-pill">✓ DONE</span><span class="turn-mode-msg">Draft complete (20/20) — review your Coach Draft Grade above.</span>`;
+    return;
+  }
+  const actingName = turn.side === "blue" ? (blueTeam?.name || "Blue") : (redTeam?.name || "Red");
+  const oppName = turn.side === "blue" ? (redTeam?.name || "Red") : (blueTeam?.name || "Blue");
+  if (turn.action === "ban") {
+    banner.innerHTML = `<span class="turn-mode-pill">🚫 BAN PHASE</span><span class="turn-mode-msg"><strong>${escapeHtml(actingName)} (${escapeHtml(turn.slot)})</strong> — click a champion to <strong>BAN</strong> away from ${escapeHtml(oppName)}</span>`;
+  } else {
+    banner.innerHTML = `<span class="turn-mode-pill">✅ PICK PHASE</span><span class="turn-mode-msg"><strong>${escapeHtml(actingName)} (${escapeHtml(turn.slot)})</strong> — click a champion to <strong>PICK</strong> for ${escapeHtml(actingName)}</span>`;
+  }
+}
+
 function renderChampGrid() {
   const grid = document.getElementById("champGrid");
   const lockedSet = new Set(getAllFearlessLocked());
   const usedSet = new Set(state.history.map((h) => h.champion));
   const q = state.champSearch.trim().toLowerCase();
   const roleF = state.champRoleFilter;
+  const ev = state.lastEval;
+  const rankings = ev?.candidate_rankings || {};
 
   const matches = (state.bootstrap?.champions || []).filter((c) => {
     if (q && !c.name.toLowerCase().includes(q)) return false;
@@ -1494,6 +1529,7 @@ function renderChampGrid() {
   });
 
   const complete = state.history.length >= 20;
+  grid.dataset.turnMode = complete ? "done" : (ev?.current_turn?.action || "pick");
   const locked = matches.filter((c) => lockedSet.has(c.name)).length;
   const available = matches.filter((c) => !lockedSet.has(c.name) && !usedSet.has(c.name));
   const used = matches.length - locked - available.length;
@@ -1506,7 +1542,28 @@ function renderChampGrid() {
 
   const compact = state.pickerView === "compact";
   grid.classList.toggle("compact", compact);
-  const list = !state.availableOnly ? matches : complete ? [] : available;
+  const rawList = !state.availableOnly ? matches : complete ? [] : available;
+  const list = [...rawList];
+  if (state.champSort === "ai" && Object.keys(rankings).length > 0) {
+    list.sort((a, b) => {
+      const aDis = lockedSet.has(a.name) || usedSet.has(a.name) ? 1 : 0;
+      const bDis = lockedSet.has(b.name) || usedSet.has(b.name) ? 1 : 0;
+      if (aDis !== bDis) return aDis - bDis;
+      const ra = rankings[a.name]?.rank ?? 9999;
+      const rb = rankings[b.name]?.rank ?? 9999;
+      return ra - rb;
+    });
+  } else if (state.champSort === "winrate") {
+    list.sort((a, b) => {
+      const aRel = Number(a.games) >= 5 ? 1 : 0;
+      const bRel = Number(b.games) >= 5 ? 1 : 0;
+      if (aRel !== bRel) return bRel - aRel;
+      return (Number(b.win_rate) - Number(a.win_rate)) || (Number(b.games) - Number(a.games));
+    });
+  } else if (state.champSort === "name") {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   if (!list.length) {
     grid.innerHTML = `<p class="muted picker-empty">${complete ? "Draft complete." : "No matching champions. Try another filter or turn off Available Only."}</p>`;
     return;
@@ -1521,9 +1578,29 @@ function renderChampGrid() {
       const rate = Number(c.win_rate);
       const games = Number(c.games) || 0;
       const winRate = games > 0 && Number.isFinite(rate) ? `${escapeHtml(rate)}% · n=${escapeHtml(games)}` : "—";
+      let scorePill = "";
+      const rk = !disabled ? rankings[c.name] : null;
+      if (rk) {
+        if (rk.action === "pick" && rk.delta_pp !== null && Number.isFinite(Number(rk.delta_pp))) {
+          const d = Number(rk.delta_pp);
+          const sign = d >= 0 ? "+" : "";
+          const cls = d >= 0.4 ? "pos" : d <= -0.4 ? "neg" : "neutral";
+          const prefix = rk.rank <= 3 ? `#${rk.rank} ` : "";
+          scorePill = `<span class="tile-score-pill ${cls}" title="Model win-chance impact if picked">${prefix}${sign}${d.toFixed(1)}%</span>`;
+        } else if (rk.action === "ban") {
+          if (rk.pinch_alert) {
+            scorePill = `<span class="tile-score-pill pinch" title="Fearless Pool-Pinch Ban Target">🔥 PINCH</span>`;
+          } else if (Number(rk.threat) >= 55) {
+            const prefix = rk.rank <= 3 ? `#${rk.rank} ` : "";
+            scorePill = `<span class="tile-score-pill threat" title="Enemy Ban Threat Index (0-99)">${prefix}BAN ${escapeHtml(rk.threat)}</span>`;
+          } else if (Number(rk.threat) >= 20) {
+            scorePill = `<span class="tile-score-pill neutral" title="Enemy Ban Threat Index (0-99)">BAN ${escapeHtml(rk.threat)}</span>`;
+          }
+        }
+      }
       return `
-        <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
-          ${badge}
+        <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""} ${rk && rk.rank <= 3 ? "ai-top-fit" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
+          ${badge}${scorePill}
           <span class="tile-img" aria-hidden="true"><img src="${compact ? champImgUrl(c.name) : champSplashUrl(c.name)}" alt="" ${compact ? "" : `data-portrait="${champImgUrl(c.name)}"`} data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
           <span class="tile-meta">
             <span class="tile-name" title="${escapeHtml(`${c.name} (${(c.roles || []).join("/")})`)}">${escapeHtml(c.name.toUpperCase())}</span>
@@ -1534,7 +1611,10 @@ function renderChampGrid() {
     .join("");
 
   grid.querySelectorAll(".champ-tile:not(.disabled)").forEach((tile) => {
-    tile.addEventListener("click", () => applyDraftAction(tile.dataset.champ, ""));
+    tile.addEventListener("click", () => {
+      const roleHint = state.champRoleFilter !== "ALL" ? state.champRoleFilter : "";
+      applyDraftAction(tile.dataset.champ, roleHint);
+    });
   });
 }
 
@@ -2019,6 +2099,44 @@ async function loadAndRenderBrief() {
 
 /* ==================== METHODOLOGY TAB ==================== */
 
+function renderCalibrationSvg(bins) {
+  if (!Array.isArray(bins) || !bins.length) return "";
+  const W = 380, H = 210, padL = 40, padR = 16, padT = 16, padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const sx = (pct) => padL + (Math.max(0, Math.min(100, pct)) / 100) * plotW;
+  const sy = (pct) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
+  const gridTicks = [0, 25, 50, 75, 100].map((t) => {
+    const x = sx(t).toFixed(1), y = sy(t).toFixed(1);
+    return `
+      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+      <line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+      <text x="${padL - 6}" y="${Number(y) + 3}" text-anchor="end" fill="#9aa8c4" font-size="9" font-family="JetBrains Mono, monospace">${t}%</text>
+      <text x="${x}" y="${H - padB + 14}" text-anchor="middle" fill="#9aa8c4" font-size="9" font-family="JetBrains Mono, monospace">${t}%</text>`;
+  }).join("");
+  const pts = bins.map((b) => `${sx(b.pred_pct).toFixed(1)},${sy(b.actual_pct).toFixed(1)}`).join(" ");
+  const dots = bins.map((b, idx) => {
+    const cx = sx(b.pred_pct), cy = sy(b.actual_pct);
+    const above = idx % 2 === 1;
+    const dx = idx === 3 ? -8 : idx === 4 ? 4 : 0;
+    const labelY = above ? cy - 9 : cy + 15;
+    return `
+      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="#46a3ff" stroke="#ffffff" stroke-width="1.5">
+        <title>${escapeHtml(b.label)} (n=${escapeHtml(b.n)}): Predicted ${escapeHtml(b.pred_pct)}% vs Actual ${escapeHtml(b.actual_pct)}%</title>
+      </circle>
+      <text x="${(cx + dx).toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="#e6eeff" font-size="9" font-family="JetBrains Mono, monospace">${escapeHtml(b.actual_pct)}%</text>`;
+  }).join("");
+  return `
+    <svg class="calibration-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Probability calibration reliability diagram across 5 held-out quintiles">
+      ${gridTicks}
+      <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(100)}" y2="${sy(100)}" stroke="rgba(235,194,110,0.6)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <polyline points="${pts}" fill="none" stroke="#46a3ff" stroke-width="2.5" stroke-linejoin="round"/>
+      ${dots}
+      <text x="${padL + plotW / 2}" y="${H - 4}" text-anchor="middle" fill="#9aa8c4" font-size="9.5">Predicted Blue Win Probability</text>
+      <text x="11" y="${padT + plotH / 2}" text-anchor="middle" fill="#9aa8c4" font-size="9.5" transform="rotate(-90 11 ${padT + plotH / 2})">Actual Pro Win %</text>
+    </svg>`;
+}
+
 function renderMethodology() {
   const v = state.bootstrap.model_validation;
   const ablationRows = (v.ablation || [])
@@ -2031,6 +2149,42 @@ function renderMethodology() {
           <td>${model.brier.toFixed(4)}</td>
           <td>${model.logloss.toFixed(4)}</td>
           <td>${model.auc.toFixed(4)}</td>
+        </tr>`;
+    })
+    .join("");
+  const ci = v.bootstrap_ci_vs_elo || {};
+  const fmtSigned = (num, digits) => `${Number(num) >= 0 ? "+" : ""}${Number(num).toFixed(digits)}`;
+  const ciHtml = ci.resamples
+    ? `<div class="bootstrap-ci-grid">
+        <div class="ci-tile">
+          <span class="ci-k">Accuracy Lift vs Elo</span>
+          <strong class="ci-v pos">${fmtSigned(ci.acc_diff_pp, 1)} pp</strong>
+          <span class="ci-sub">95% CI [${fmtSigned(ci.acc_ci_low_pp, 1)}, ${fmtSigned(ci.acc_ci_high_pp, 1)}] · beats Elo ${(Number(ci.p_beats_elo_acc) * 100).toFixed(1)}%</span>
+        </div>
+        <div class="ci-tile">
+          <span class="ci-k">Brier Improvement ↓</span>
+          <strong class="ci-v pos">${fmtSigned(ci.brier_gain, 4)}</strong>
+          <span class="ci-sub">95% CI [${fmtSigned(ci.brier_ci_low, 4)}, ${fmtSigned(ci.brier_ci_high, 4)}] · beats Elo ${(Number(ci.p_beats_elo_brier) * 100).toFixed(1)}%</span>
+        </div>
+        <div class="ci-tile">
+          <span class="ci-k">Expected Calib. Error</span>
+          <strong class="ci-v">${(Number(v.model_ece || 0) * 100).toFixed(1)}%</strong>
+          <span class="ci-sub">5 equal quintiles (n=77–78/bin) · ${escapeHtml(ci.resamples)} paired resamples</span>
+        </div>
+      </div>`
+    : "";
+  const splitRows = (v.series_game_splits || [])
+    .map((s) => {
+      const diffPp = (Number(s.model_accuracy) - Number(s.elo_accuracy)) * 100;
+      const isDeep = String(s.label).includes("3–5");
+      return `
+        <tr class="${isDeep ? "model-winner" : ""}">
+          <td>${isDeep ? `<strong>${escapeHtml(s.label)}</strong>` : escapeHtml(s.label)}</td>
+          <td>${escapeHtml(s.n)}</td>
+          <td>${(Number(s.model_accuracy) * 100).toFixed(1)}%</td>
+          <td>${(Number(s.elo_accuracy) * 100).toFixed(1)}%</td>
+          <td class="nowrap-cell"><strong>${diffPp >= 0 ? "+" : ""}${diffPp.toFixed(1)} pp</strong></td>
+          <td>${Number(s.model_brier).toFixed(4)}</td>
         </tr>`;
     })
     .join("");
@@ -2050,13 +2204,33 @@ function renderMethodology() {
     </div>
 
     <div class="card">
-      <h3>GRID Data Engineering &amp; Coaching Methodology</h3>
+      <h3>Probability Calibration &amp; 95% Bootstrap CI vs Elo</h3>
+      <p class="muted" style="margin:6px 0 10px;">
+        When FearlessLens predicts a win chance, pro outcomes track closely along the ideal diagonal (dashed gold). Paired bootstrap confirms statistically significant gains over Elo alone (p &lt; 0.01).
+      </p>
+      ${renderCalibrationSvg(v.calibration_bins)}
+      ${ciHtml}
+    </div>
+
+    <div class="card">
+      <h3>Fearless Series-Depth Validation (Game 1 vs Deep Game 3–5)</h3>
+      <p class="muted" style="margin:6px 0 10px;">
+        Our largest out-of-sample advantage over Elo-only happens in deep Hard Fearless games (Game 3–5, 20–40 champions locked), where roster pool depth and matchup draft features dominate.
+      </p>
+      <table class="metric-table">
+        <thead><tr><th>Series Stage</th><th>n</th><th>FearlessLens</th><th>Elo Only</th><th>Lift</th><th>Brier ↓</th></tr></thead>
+        <tbody>${splitRows}</tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>GRID Data Engineering &amp; License Governance</h3>
       <ul style="margin:10px 0 0 18px;display:flex;flex-direction:column;gap:8px;color:#c9d8f2;">
         <li><strong>Streaming zstd ETL:</strong> Parses all 745 official LoL series feeds (~1,697 valid finished games) directly from compressed <code>.jsonl.zst</code> streams without expanding raw files to disk.</li>
         <li><strong>Strict Data Hygiene:</strong> Filters out <code>session_valid=false</code> feeds, drops rolled-back games (<code>series-!started-game</code>), isolates multi-session feeds (e.g., 2885343), and unifies team aliases by GRID ID.</li>
         <li><strong>Coordinate Role &amp; Jungle Pathing Solver:</strong> Combines neutral monster CS, support items/vision, Season 16 lane quests, and 2:00–9:00 Summoner's Rift <code>(x, y)</code> lane geometry for deterministic 5-role assignment and 1:30–5:30 first-clear trajectories.</li>
         <li><strong>Hard Fearless Verification:</strong> 99.1% (551/556) of multi-game series in the corpus follow Hard Fearless Draft rules — our Pool-Pinch Radar directly models Game 3–5 champion pool exhaustion.</li>
-        <li><strong>GRID License Compliance:</strong> Raw GRID files remain strictly outside the repository (loaded via <code>STL_DATA_DIR</code>). Match data is provided by GRID; not endorsed by Riot Games.</li>
+        <li><strong>GRID Hackathon Data Terms Compliance:</strong> Built exclusively with the official Cloud9 × GRID Sky's The Limit Hackathon 2026 starter dataset for hackathon modeling under organizer-confirmed permissions. Raw GRID files remain strictly outside git (loaded via <code>STL_DATA_DIR</code> or ephemeral cloud build). Not endorsed by Riot Games.</li>
       </ul>
     </div>
   `;
@@ -2806,6 +2980,10 @@ async function init() {
     });
     renderChampGrid();
   }));
+  document.getElementById("champSortSelect").addEventListener("change", (event) => {
+    state.champSort = event.target.value;
+    renderChampGrid();
+  });
   document.getElementById("champSearchInput").addEventListener("input", (e) => {
     state.champSearch = e.target.value;
     renderChampGrid();

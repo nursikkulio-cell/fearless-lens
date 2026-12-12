@@ -1209,8 +1209,9 @@ class ScoutingEngine:
         blue_pinch = self.compute_pinch_radar(blue_team_id, locked_set, cur_unavail, b_roles_filled)
         red_pinch = self.compute_pinch_radar(red_team_id, locked_set, cur_unavail, r_roles_filled)
 
-        # Next action recommendations
+        # Next action recommendations + full model ranking for every available champion
         recommendations: list[dict[str, Any]] = []
+        candidate_rankings: dict[str, dict[str, Any]] = {}
         current_turn = draft_sequence[step_index] if 0 <= step_index < len(draft_sequence) else None
 
         if current_turn:
@@ -1318,7 +1319,54 @@ class ScoutingEngine:
                     c = item["champion"]
                     if c not in best_by_champ or item["score"] > best_by_champ[c]["score"]:
                         best_by_champ[c] = item
-                recommendations = sorted(best_by_champ.values(), key=lambda x: -x["score"])[:6]
+                recommendations = sorted(best_by_champ.values(), key=lambda x: (-x["score"], x["champion"], x["target_role"]))[:6]
+
+                # Score every remaining available champion so the picker grid can sort Best -> Worst
+                all_ban_ranked: list[dict[str, Any]] = []
+                for ch in self.champions:
+                    if ch in all_unavail:
+                        continue
+                    existing = best_by_champ.get(ch)
+                    if existing:
+                        all_ban_ranked.append(
+                            {
+                                "champion": ch,
+                                "score": float(existing["score"]),
+                                "role": existing["target_role"],
+                                "pinch_alert": bool(existing["pinch_alert"]),
+                                "off_role": False,
+                            }
+                        )
+                    else:
+                        cn, _ = self.champ_global[ch]
+                        meta_pres = (cn + self.champ_bans[ch]) / max(1, len(self.games))
+                        roles_c = self.champ_roles.get(ch, [])
+                        matching_role = next((r for r in opp_open_roles if r in roles_c), None)
+                        off_role = matching_role is None
+                        base_threat = round(meta_pres * 45.0 - (12.0 if off_role else 0.0), 1)
+                        all_ban_ranked.append(
+                            {
+                                "champion": ch,
+                                "score": base_threat,
+                                "role": matching_role or (roles_c[0] if roles_c else ""),
+                                "pinch_alert": False,
+                                "off_role": off_role,
+                            }
+                        )
+                all_ban_ranked.sort(key=lambda x: (x["off_role"], -x["score"], x["champion"]))
+                max_threat = max((max(x["score"], 0.0) for x in all_ban_ranked), default=1.0) or 1.0
+                for rank_idx, entry in enumerate(all_ban_ranked, start=1):
+                    threat_idx = int(round(max(0.0, min(99.0, (max(entry["score"], 0.0) / max_threat) * 99.0))))
+                    candidate_rankings[entry["champion"]] = {
+                        "rank": rank_idx,
+                        "action": "ban",
+                        "score": round(entry["score"], 1),
+                        "threat": threat_idx,
+                        "delta_pp": None,
+                        "role": entry["role"],
+                        "pinch_alert": entry["pinch_alert"],
+                        "off_role": entry["off_role"],
+                    }
 
             else:
                 # PICK recommendation: evaluate counterfactual ML win probability + comfort + flex!
@@ -1435,6 +1483,63 @@ class ScoutingEngine:
                         best_by_champ[c] = item
                 recommendations = sorted(best_by_champ.values(), key=lambda x: (-x["score"], x["champion"], x["target_role"]))[:6]
 
+                # Score every remaining available champion so the picker grid sorts Best -> Worst by counterfactual model EV
+                all_pick_ranked: list[dict[str, Any]] = []
+                fallback_role = our_open_roles[0] if our_open_roles else ROLES[0]
+                for ch in self.champions:
+                    if ch in all_unavail:
+                        continue
+                    existing = best_by_champ.get(ch)
+                    if existing:
+                        all_pick_ranked.append(
+                            {
+                                "champion": ch,
+                                "score": float(existing["score"]),
+                                "delta_pp": float(existing["delta_pp"]),
+                                "role": existing["target_role"],
+                                "off_role": False,
+                            }
+                        )
+                    else:
+                        roles_c = self.champ_roles.get(ch, [])
+                        matching_role = next((r for r in our_open_roles if r in roles_c), None)
+                        off_role = matching_role is None
+                        eval_role = matching_role or fallback_role
+                        pinfo = our_roster.get(eval_role, {})
+                        pid = pinfo.get("player_id", "")
+                        pname = pinfo.get("player_name", eval_role)
+                        new_pick = {"role": eval_role, "champion": ch, "player_id": pid, "player_name": pname}
+                        if act_side == "blue":
+                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks + [new_pick], r_picks)
+                            sim_prob = sim["blue_win_prob"]
+                        else:
+                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks, r_picks + [new_pick])
+                            sim_prob = sim["red_win_prob"]
+                        delta_pp = round((sim_prob - base_prob) * 100.0, 2)
+                        gn, _ = self.model_bundle["player_champ"].get(f"{pid}|{ch}", [0, 0]) if pid else [0, 0]
+                        composite = (delta_pp * 10.0) + (min(gn, 10) * 1.4) - (18.0 if off_role else 0.0)
+                        all_pick_ranked.append(
+                            {
+                                "champion": ch,
+                                "score": round(composite, 1),
+                                "delta_pp": delta_pp,
+                                "role": eval_role,
+                                "off_role": off_role,
+                            }
+                        )
+                all_pick_ranked.sort(key=lambda x: (x["off_role"], -x["score"], x["champion"]))
+                for rank_idx, entry in enumerate(all_pick_ranked, start=1):
+                    candidate_rankings[entry["champion"]] = {
+                        "rank": rank_idx,
+                        "action": "pick",
+                        "score": round(entry["score"], 1),
+                        "threat": None,
+                        "delta_pp": entry["delta_pp"],
+                        "role": entry["role"],
+                        "pinch_alert": False,
+                        "off_role": entry["off_role"],
+                    }
+
         return {
             "game_number": game_number,
             "step_index": step_index,
@@ -1451,6 +1556,7 @@ class ScoutingEngine:
                 "red": red_pinch,
             },
             "recommendations": recommendations,
+            "candidate_rankings": candidate_rankings,
         }
 
     def choose_ai_coach_move(
