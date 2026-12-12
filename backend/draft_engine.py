@@ -224,6 +224,12 @@ class ScoutingEngine:
         self.model_bundle = model_bundle
         self.predictor = DraftPredictor(model_bundle)
         self._ai_habits_cache: dict[str, dict[str, dict[str, float]]] = {}
+        # Reuse the same roster pools across every simulated pick, ban and audit.
+        self.player_pools: dict[str, dict[str, tuple[int, int]]] = collections.defaultdict(dict)
+        for key, (games_played, wins) in model_bundle["player_champ"].items():
+            pid, champion = key.split("|", 1)
+            if games_played:
+                self.player_pools[pid][champion] = (games_played, wins)
 
         # Build fast lookup indexes
         self.teams: dict[str, dict[str, Any]] = {}
@@ -743,6 +749,9 @@ class ScoutingEngine:
         bans_against_p1: collections.Counter = collections.Counter()
         b1_picks: collections.Counter = collections.Counter()
         r12_picks: collections.Counter = collections.Counter()
+        first_selections: collections.Counter = collections.Counter()
+        responses: collections.Counter = collections.Counter()
+        response_games = 0
         champ_role_team: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
         duo_stats: dict[tuple[str, str], list[int]] = collections.defaultdict(lambda: [0, 0])
 
@@ -806,6 +815,9 @@ class ScoutingEngine:
 
             # Draft actions
             pick_seq_by_champ: dict[str, int] = {}
+            # First Selection is independent of map side. Count picks, since skipped
+            # bans can shift the feed's action sequence numbers.
+            pick_number = 0
             for da in g.get("draft_actions") or []:
                 c = da["champion"]
                 seq = da["seq"]
@@ -819,7 +831,15 @@ class ScoutingEngine:
                         bans_against[c] += 1
                         if seq <= 6:
                             bans_against_p1[c] += 1
-                elif da["type"] == "pick" and is_ours:
+                elif da["type"] == "pick":
+                    pick_number += 1
+                    if not is_ours:
+                        continue
+                    if pick_number == 1:
+                        first_selections[c] += 1
+                    elif pick_number in (2, 3):
+                        responses[c] += 1
+                        response_games += int(pick_number == 2)
                     pick_seq_by_champ[c] = seq
                     if seq == 7 and tside == "blue":
                         b1_picks[c] += 1
@@ -1055,6 +1075,12 @@ class ScoutingEngine:
                 "bans_against": [{"champion": c, "count": cnt, "p1_count": bans_against_p1[c], "pct": _pct(cnt, n)} for c, cnt in bans_against.most_common(10)],
                 "b1_first_picks": [{"champion": c, "count": cnt, "pct": _pct(cnt, max(1, blue_g))} for c, cnt in b1_picks.most_common(8)],
                 "r12_response_picks": [{"champion": c, "count": cnt, "pct": _pct(cnt, max(1, red_g))} for c, cnt in r12_picks.most_common(8)],
+                "first_selections_n": first_selections.total(),
+                "first_selections": [{"champion": c, "count": cnt, "pct": _pct(cnt, first_selections.total())}
+                                     for c, cnt in first_selections.most_common(8)],
+                "responses_n": response_games,
+                "responses": [{"champion": c, "count": cnt, "pct": _pct(cnt, response_games)}
+                              for c, cnt in responses.most_common(8)],
                 "flex_picks": flex_picks[:8],
                 "top_duos": top_duos[:8],
             },
@@ -1062,6 +1088,7 @@ class ScoutingEngine:
             "jungle_macro": {
                 "blue": {
                     "n": sum(jgl_start["blue"].values()),
+                    "presence_n": jgl_gank["blue"].total(),
                     "top_start_pct": _pct(jgl_start["blue"]["top"], sum(jgl_start["blue"].values())),
                     "bot_start_pct": _pct(jgl_start["blue"]["bot"], sum(jgl_start["blue"].values())),
                     "gank_zone_pct": {
@@ -1073,6 +1100,7 @@ class ScoutingEngine:
                 },
                 "red": {
                     "n": sum(jgl_start["red"].values()),
+                    "presence_n": jgl_gank["red"].total(),
                     "top_start_pct": _pct(jgl_start["red"]["top"], sum(jgl_start["red"].values())),
                     "bot_start_pct": _pct(jgl_start["red"]["bot"], sum(jgl_start["red"].values())),
                     "gank_zone_pct": {
@@ -1103,13 +1131,7 @@ class ScoutingEngine:
             rinfo = roster.get(role, {})
             pid = rinfo.get("player_id", "")
             pname = rinfo.get("player_name", role)
-            pool = []
-            if pid:
-                prefix = f"{pid}|"
-                for k, (gn, gw) in self.model_bundle["player_champ"].items():
-                    if k.startswith(prefix):
-                        ch = k[len(prefix):]
-                        pool.append((ch, gn, gw, _pct(gw, gn)))
+            pool = [(ch, gn, gw, _pct(gw, gn)) for ch, (gn, gw) in self.player_pools.get(pid, {}).items()]
             pool.sort(key=lambda x: (-x[1], -x[3]))
             proven = [x for x in pool if x[1] >= 2]
             locked_proven = [x for x in proven if x[0] in fearless_locked]
@@ -1168,7 +1190,8 @@ class ScoutingEngine:
         # Normalize picks to include player_id from roster
         def hydrate(picks: list[dict[str, str]], roster: dict[str, dict[str, str]]) -> list[dict[str, str]]:
             out = []
-            used_roles = set()
+            # Do not give an inferred flex pick a later pick's explicit slot.
+            used_roles = {p["role"] for p in picks if p.get("role") in ROLES}
             for p in picks:
                 c = p.get("champion", "")
                 if not c:
@@ -1239,12 +1262,7 @@ class ScoutingEngine:
                     rem_proven = pradar.get("remaining_proven", 5)
 
                     # Candidate champions from this enemy player's pool + top meta for role
-                    cands = set()
-                    if pid:
-                        pref = f"{pid}|"
-                        for k, (gn, _) in self.model_bundle["player_champ"].items():
-                            if k.startswith(pref) and gn >= 1:
-                                cands.add(k[len(pref):])
+                    cands = set(self.player_pools.get(pid, {}))
                     # Add top 12 global role champions
                     role_meta = sorted(
                         (c for c in self.champions if role in self.champ_roles.get(c, [])),
@@ -1377,12 +1395,7 @@ class ScoutingEngine:
                     pid = pinfo.get("player_id", "")
                     pname = pinfo.get("player_name", role)
 
-                    cands = set()
-                    if pid:
-                        pref = f"{pid}|"
-                        for k, (gn, _) in self.model_bundle["player_champ"].items():
-                            if k.startswith(pref) and gn >= 1:
-                                cands.add(k[len(pref):])
+                    cands = set(self.player_pools.get(pid, {}))
                     role_meta = sorted(
                         (c for c in self.champions if role in self.champ_roles.get(c, [])),
                         key=lambda c: (-(self.champ_global[c][0] + self.champ_bans[c]), c),
@@ -1597,7 +1610,7 @@ class ScoutingEngine:
             tendencies = self.get_team_dossier(acting_team_id, season="all").get("draft_tendencies", {})
             self._ai_habits_cache[acting_team_id] = {
                 key: {item["champion"]: float(item.get("pct", 0.0)) for item in tendencies.get(key, [])}
-                for key in ("bans_by", "b1_first_picks", "r12_response_picks")
+                for key in ("bans_by", "first_selections", "responses")
             }
         habits = self._ai_habits_cache[acting_team_id]
 
@@ -1611,10 +1624,8 @@ class ScoutingEngine:
         habit_key = None
         if act_type == "ban":
             habit_key = "bans_by"
-        elif act_type == "pick" and (
-            current_turn.get("slot") in {"B1", "R1", "R2"} or current_turn.get("step", 21) <= 9
-        ):
-            habit_key = "b1_first_picks" if act_side == "blue" else "r12_response_picks"
+        elif act_type == "pick" and current_turn["step"] in (7, 8, 9):
+            habit_key = "first_selections" if current_turn["step"] == 7 else "responses"
 
         ranked = []
         for rec in legal_recommendations:
@@ -1698,35 +1709,35 @@ class ScoutingEngine:
         if op_sum["first_dragon_pct"] - op_sum["first_grub_pct"] >= 10:
             win_conditions.append(
                 {
-                    "title": "Trade & Stack Early Void Grubs",
+                    "title": "Trade Dragon for Void Grubs",
                     "badge": "MACRO OBJECTIVE",
                     "detail": (
                         f"{opp['name']} prioritizes First Dragon ({op_sum['first_dragon_pct']}%) over First Void Grubs "
-                        f"({op_sum['first_grub_pct']}%, n={op_sum['games']}). Cross-map top-side at 6:00 to secure Grubs "
-                        f"and accelerate turret plates ({our['name']} First Grub rate: {os_sum['first_grub_pct']}%)."
+                        f"({op_sum['first_grub_pct']}%, n={op_sum['games']}). If they move to Dragon, take Grubs "
+                        f"on the opposite side and pressure the top tower."
                     ),
                 }
             )
         elif op_sum["first_grub_pct"] - op_sum["first_dragon_pct"] >= 10:
             win_conditions.append(
                 {
-                    "title": "Stack Early Dragons While Opponent Commits Top",
+                    "title": "Take Dragon if they move top",
                     "badge": "MACRO OBJECTIVE",
                     "detail": (
                         f"{opp['name']} leans heavily toward Void Grubs ({op_sum['first_grub_pct']}%) vs First Dragon "
-                        f"({op_sum['first_dragon_pct']}%, n={op_sum['games']}). Prep bot-side priority at 5:00 to claim "
-                        f"early Dragon soul tempo."
+                        f"({op_sum['first_dragon_pct']}%, n={op_sum['games']}). Push the bottom lane by 5:00 "
+                        f"so you can reach Dragon first."
                     ),
                 }
             )
         else:
             win_conditions.append(
                 {
-                    "title": "Contest Early River Tempo & First Tower",
+                    "title": "Get to the river first",
                     "badge": "MACRO OBJECTIVE",
                     "detail": (
                         f"{opp['name']} converts First Tower {op_sum['first_tower_pct']}% and First Blood {op_sum['first_blood_pct']}% "
-                        f"(avg game {op_sum['avg_duration_min']} min, n={op_sum['games']}). Draft lane priority into first-river contests."
+                        f"(n={op_sum['games']}). Pick laners who can push early and help the jungler in the river."
                     ),
                 }
             )
@@ -1738,25 +1749,18 @@ class ScoutingEngine:
             path = opp["jungle_macro"][side]
             if not path["n"]:
                 continue
-            if path["top_start_pct"] >= 55:
-                bias = "Bot-side (Top-to-Bot clear)"
-            elif path["bot_start_pct"] >= 55:
-                bias = "Top-side (Bot-to-Top clear)"
-            else:
-                bias = "balanced"
             path_notes.append(
-                f"On {side.title()} side (n={path['n']}), pathing is {bias} "
-                f"(Top-start {path['top_start_pct']}% / Bot-start {path['bot_start_pct']}%)."
+                f"{side.title()} starts (n={path['n']}) · {path['top_start_pct']}% top, {path['bot_start_pct']}% bot."
             )
         if path_notes:
-            path_notes.append("Place defensive deep vision at 2:45–3:15 accordingly.")
+            path_notes.append("Ward the river by 3:15 to check where the jungler goes next.")
         else:
             path_notes.append("No opening-clear samples are available.")
 
         prox = opp_macro["jungle_prox"]
         if prox["strong_side"] is not None:
             lane = prox["strong_side"]
-            path_notes.append(f"Strong-side proximity: {lane} ({prox[lane.lower() + '_pct']}% of {prox['samples']} samples).")
+            path_notes.append(f"{lane} had the most jungle attention ({prox[lane.lower() + '_pct']}%, n={prox['samples']} observations).")
         if opp_macro["support_roam_samples"]:
             path_notes.append(f"Support roam: {opp_macro['support_roam_pct']}% of {opp_macro['support_roam_samples']} samples.")
         if opp_macro["lane_swap_samples"]:
@@ -1779,12 +1783,12 @@ class ScoutingEngine:
             top_picks = ", ".join(f"{c['champion']} ({c['wins']}-{c['losses']})" for c in weakest["pool"][:3])
             win_conditions.append(
                 {
-                    "title": f"Fearless Game 3–5 Pinch Target: {weakest['player_name']} ({weakest['role']})",
+                    "title": f"Limit {weakest['player_name']}'s options in Games 3–5",
                     "badge": "FEARLESS PINCH",
                     "detail": (
-                        f"{weakest['player_name']} has only {weakest['proven_champs']} proven (2+ game) champions "
-                        f"with {weakest['top3_concentration_pct']}% concentration in Top-3 picks ({top_picks}). "
-                        f"Force comfort picks out in Games 1–2 and squeeze {weakest['role']} with Phase 2 bans in Game 3+."
+                        f"{weakest['player_name']} played {weakest['proven_champs']} champions at least twice. "
+                        f"Top three ({weakest['top3_concentration_pct']}% of picks) · {top_picks}. "
+                        f"After Game 2, check which of those remain and ban one in the second round."
                     ),
                 }
             )
@@ -1833,8 +1837,10 @@ class ScoutingEngine:
         pre_red = self.predictor.predict(opp_team_id, our_team_id, [], [])
 
         return {
-            "our_team": {"team_id": our_team_id, "name": our["name"], "elo": our["elo"], "sample": our["sample_size"]},
-            "opp_team": {"team_id": opp_team_id, "name": opp["name"], "elo": opp["elo"], "sample": opp["sample_size"]},
+            "our_team": {"team_id": our_team_id, "name": our["name"], "elo": our["elo"], "sample": our["sample_size"],
+                         "fallback_used": our["filters"]["fallback_used"]},
+            "opp_team": {"team_id": opp_team_id, "name": opp["name"], "elo": opp["elo"], "sample": opp["sample_size"],
+                         "fallback_used": opp["filters"]["fallback_used"]},
             "summary": {
                 team: {key: macro[key] for key in ("avg_gd15", "gd15_samples", "ahead15_win_pct", "ahead15_n")}
                 for team, macro in (("our", our_macro), ("opp", opp_macro))
@@ -1869,8 +1875,10 @@ class ScoutingEngine:
             "our_fearless_splits": os_sum["fearless_game_splits"],
             "macro_comparison": [
                 {"metric": "Overall Win Rate", "our": os_sum["win_rate"], "opp": op_sum["win_rate"], "unit": "%", "max": 100},
-                {"metric": "Blue Side WR", "our": os_sum["blue_win_rate"], "opp": op_sum["blue_win_rate"], "unit": "%", "max": 100},
-                {"metric": "Red Side WR", "our": os_sum["red_win_rate"], "opp": op_sum["red_win_rate"], "unit": "%", "max": 100},
+                {"metric": "Blue win rate", "our": os_sum["blue_win_rate"], "opp": op_sum["blue_win_rate"],
+                 "our_samples": os_sum["blue_games"], "opp_samples": op_sum["blue_games"], "unit": "%", "max": 100},
+                {"metric": "Red win rate", "our": os_sum["red_win_rate"], "opp": op_sum["red_win_rate"],
+                 "our_samples": os_sum["red_games"], "opp_samples": op_sum["red_games"], "unit": "%", "max": 100},
                 {"metric": "First Void Grubs", "our": os_sum["first_grub_pct"], "opp": op_sum["first_grub_pct"], "unit": "%", "max": 100},
                 {"metric": "First Dragon", "our": os_sum["first_dragon_pct"], "opp": op_sum["first_dragon_pct"], "unit": "%", "max": 100},
                 {"metric": "First Blood", "our": os_sum["first_blood_pct"], "opp": op_sum["first_blood_pct"], "unit": "%", "max": 100},
@@ -1883,7 +1891,10 @@ class ScoutingEngine:
                     "metric": "Support Roam", "our": our_macro["support_roam_pct"], "opp": opp_macro["support_roam_pct"],
                     "our_samples": our_macro["support_roam_samples"], "opp_samples": opp_macro["support_roam_samples"], "unit": "%", "max": 100,
                 },
-                {"metric": "Fearless G3+ WR", "our": os_sum["fearless_game_splits"]["G3+"]["win_rate"], "opp": op_sum["fearless_game_splits"]["G3+"]["win_rate"], "unit": "%", "max": 100},
+                {"metric": "Game 3–5 win rate", "our": os_sum["fearless_game_splits"]["G3+"]["win_rate"],
+                 "opp": op_sum["fearless_game_splits"]["G3+"]["win_rate"], "unit": "%", "max": 100,
+                 "our_samples": os_sum["fearless_game_splits"]["G3+"]["games"],
+                 "opp_samples": op_sum["fearless_game_splits"]["G3+"]["games"]},
             ],
         }
 

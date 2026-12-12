@@ -381,8 +381,10 @@ function normalizeScenario(value) {
     const expected = sequence[index];
     if (!item || typeof item !== "object" || !expected || item.side !== expected.side || item.action !== expected.action) return null;
     if (typeof item.champion !== "string" || !champions.has(item.champion)) return null;
-    const role = item.role == null ? "" : item.role;
+    let role = item.role == null ? "" : item.role;
     if (typeof role !== "string" || (role && !roles.includes(role))) return null;
+    // Older saves allowed a role filter to assign a second copy of the same role.
+    if (role && history.some((pick) => pick.side === item.side && pick.role === role)) role = "";
     if (item.step != null && item.step !== expected.step) return null;
     history.push({ step: expected.step, side: item.side, action: expected.action, champion: item.champion, role });
   }
@@ -610,6 +612,8 @@ async function loadSavedScenario(id) {
     return;
   }
   cancelDraftAutomation();
+  state.sparMode = "manual";
+  state.proBenchmark = null;
   aiTurnPaused = false;
   state.aiCoachLog = [];
   state.lastEval = null;
@@ -698,8 +702,8 @@ async function seedDemoBranches() {
     if (!turn || alternatives.length < 2) throw new Error("The audit state has fewer than two legal recommendations to compare.");
     const savedAt = new Date().toISOString();
     const branchSpecs = [
-      { id: "demo-branch-a", name: "Branch A — Pinch Bot Pool", notes: "Demo branch: follow the top legal Game 4 recommendation, then prioritize top recommendations through the remaining bans and picks." },
-      { id: "demo-branch-b", name: "Branch B — Deny Support Synergy", notes: "Demo branch: open with the second legal alternative and favor second-choice picks to explore a contrasting denial line." },
+      { id: "demo-branch-a", name: `Branch A — Ban ${alternatives[0].champion}`, notes: "Follow the top recommendation through the remaining Game 4 bans and picks." },
+      { id: "demo-branch-b", name: `Branch B — Ban ${alternatives[1].champion}`, notes: "Open with the second ban and favor second-choice picks where available." },
     ];
     const branches = await Promise.all(branchSpecs.map(async (spec, index) => {
       const branchSnapshot = { ...cloneDraftData(snapshot), history: cloneDraftData(snapshot.history) };
@@ -861,7 +865,7 @@ function scheduleDraftAutomation(ev) {
           rationale: move.rationale,
           source: "ai",
         };
-        const applied = await applyDraftAction(move.champion, move.role);
+        const applied = await applyDraftAction(move.champion, move.role, { fromAi: true });
         if (applied) appendCoachLog(logEntry);
         else if (token === aiTurnToken) {
           aiTurnPaused = true;
@@ -1005,11 +1009,10 @@ function buildCoachEvidence(r) {
       ? `${player ? `${player} · ` : ""}${escapeHtml(r.win_rate)}% WR (n=${games})`
       : `High-priority meta ban (${escapeHtml(r.win_rate)}% WR)`;
   }
-  const winTxt = r.win_pct_if_picked != null ? `${escapeHtml(r.win_pct_if_picked)}% total` : "";
   if (games > 0) {
-    return `${player ? `${player} ` : ""}${escapeHtml(r.record)} (n=${games})${winTxt ? ` · ${winTxt}` : ""}`;
+    return `${player ? `${player} ` : ""}${escapeHtml(r.record)} (n=${games})`;
   }
-  return `${escapeHtml(r.record || "Pro meta")}${winTxt ? ` · ${winTxt}` : ""}`;
+  return escapeHtml(r.record || "Pro meta");
 }
 
 function buildCoachCalloutHtml(ev, top) {
@@ -1020,7 +1023,7 @@ function buildCoachCalloutHtml(ev, top) {
   let headline = "";
   if (isBan) {
     if (top.pinch_alert) {
-      headline = `Ban <strong>${escapeHtml(top.champion)}</strong> — Fearless pinch on ${player}${escapeHtml(top.target_role)} pool${games > 0 ? ` (${escapeHtml(top.record)}, n=${games})` : ""}.`;
+      headline = `Ban <strong>${escapeHtml(top.champion)}</strong> to cut ${player}remaining options${games > 0 ? ` (${escapeHtml(top.record)}, n=${games})` : ""}.`;
     } else if (games > 0) {
       headline = `Ban <strong>${escapeHtml(top.champion)}</strong> — denies ${player}${escapeHtml(top.record)} (${escapeHtml(top.win_rate)}% WR, n=${games}).`;
     } else {
@@ -1028,9 +1031,9 @@ function buildCoachCalloutHtml(ev, top) {
     }
   } else {
     const sign = Number(top.delta_pp) >= 0 ? "+" : "";
-    const delta = `${sign}${Number(top.delta_pp).toFixed(1)}% win chance`;
+    const delta = `${sign}${Number(top.delta_pp).toFixed(1)} pp`;
     const sample = games > 0 ? ` · ${player}${escapeHtml(top.record)} (n=${games})` : ` · ${escapeHtml(top.record)}`;
-    headline = `Pick <strong>${escapeHtml(top.champion)}</strong> (${escapeHtml(top.target_role)}) — ${delta} (${escapeHtml(top.win_pct_if_picked)}% total)${sample}.`;
+    headline = `Pick <strong>${escapeHtml(top.champion)}</strong> (${escapeHtml(top.target_role)}) · ${escapeHtml(top.win_pct_if_picked)}% win chance (${delta})${sample}.`;
   }
   const cls = top.pinch_alert ? "pinch" : isBan ? "ban" : "pick";
   return `<div class="coach-callout-inner ${cls}">
@@ -1073,10 +1076,10 @@ function buildDraftReportCardHtml(ev) {
   let verdict = "";
   if (vsProDelta !== null) {
     const cmpText = vsProDelta > 0.1
-      ? `out-drafted the actual pro ${escapeHtml(bench.label)} by +${vsProDelta.toFixed(1)}% win chance`
+      ? `projects ${vsProDelta.toFixed(1)} percentage points above the pro ${escapeHtml(bench.label)} draft`
       : vsProDelta < -0.1
-        ? `trailed the actual pro ${escapeHtml(bench.label)} by ${Math.abs(vsProDelta).toFixed(1)}% win chance`
-        : `matched the actual pro ${escapeHtml(bench.label)} win chance`;
+        ? `projects ${Math.abs(vsProDelta).toFixed(1)} percentage points below the pro ${escapeHtml(bench.label)} draft`
+        : `matches the projected chance for the pro ${escapeHtml(bench.label)} draft`;
     verdict = `${escapeHtml(ourName)} ${cmpText} with a ${escapeHtml(ourComp.archetype || "Balanced")} composition (${compScore}/100) across ${escapeHtml(ev.fearless_locked_count)} Fearless locks.`;
   } else {
     const warnNote = warningCount > 0 ? ` Watch out: ${escapeHtml(ourComp.warnings[0])}.` : " Clean damage profile & frontline balance.";
@@ -1085,7 +1088,7 @@ function buildDraftReportCardHtml(ev) {
 
   const thirdChipLabel = vsProDelta !== null ? "vs Real Pro Draft" : "Fearless Pressure";
   const thirdChipVal = vsProDelta !== null
-    ? `${vsProDelta >= 0 ? "+" : ""}${vsProDelta.toFixed(1)}% (${benchOurPct.toFixed(1)}% actual)`
+    ? `${vsProDelta >= 0 ? "+" : ""}${vsProDelta.toFixed(1)} pp (${benchOurPct.toFixed(1)}% pro)`
     : `${squeezedRoles} enemy role${squeezedRoles === 1 ? "" : "s"} pinched`;
   const thirdChipCls = vsProDelta !== null ? (vsProDelta >= 0 ? "pos" : "neg") : (squeezedRoles > 0 ? "pos" : "");
   const nextGame = Math.min(5, Number(state.gameNumber) + 1);
@@ -1113,7 +1116,7 @@ function buildDraftReportCardHtml(ev) {
       </div>
     </div>
     <div class="draft-report-actions">
-      <button type="button" class="btn btn-gold btn-sm" data-report-action="next-game">Lock Picks → Game ${nextGame}</button>
+      ${ev.game_number < 5 ? `<button type="button" class="btn btn-gold btn-sm" data-report-action="next-game">Lock Picks → Game ${nextGame}</button>` : ""}
       <button type="button" class="btn btn-secondary btn-sm" data-report-action="save-playbook">Save to Playbook</button>
     </div>
   </div>`;
@@ -1132,8 +1135,12 @@ function renderRecommendations(ev, expanded = false) {
   list.classList.toggle("expanded", showAll);
   list.classList.toggle("report-mode", Boolean(ev.is_complete));
   list.scrollTop = 0;
-  document.getElementById("advisorTitle").textContent = ev.is_complete ? "Coach Draft Grade (20/20)" : `AI ${turn.action === "ban" ? "ban" : "pick"} calls · ${turn.slot}`;
-  document.getElementById("advisorSub").textContent = ev.is_complete ? "Instant review backed by GRID pro data" : "Click a card to execute immediately";
+  const team = turn && teamById(turn.side === "blue" ? state.blueTeamId : state.redTeamId);
+  document.getElementById("advisorTitle").textContent = ev.is_complete ? "Coach Draft Grade (20/20)"
+    : `${team.name} · ${turn.action.toUpperCase()} · ${turn.slot}`;
+  document.getElementById("advisorSub").textContent = ev.is_complete
+    ? "Model estimate · grade includes team balance and draft risks"
+    : "AI suggestions · Click a card to lock it in";
   if (ev.is_complete) {
     if (callout) callout.innerHTML = "";
     list.innerHTML = buildDraftReportCardHtml(ev);
@@ -1152,7 +1159,7 @@ function renderRecommendations(ev, expanded = false) {
     const isPinch = Boolean(r.pinch_alert);
     const metric = isBan
       ? (isPinch ? "PINCH BAN" : `BAN · ${r.record}`)
-      : `${Number(r.delta_pp) >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)}% Win`;
+      : `${Number(r.delta_pp) >= 0 ? "+" : ""}${Number(r.delta_pp).toFixed(1)} pp`;
     const evidence = buildCoachEvidence(r);
     const tags = (r.tags || []).slice(0, 2).map((tag) => {
       const cls = tag.startsWith("Fixes ") || tag.startsWith("Adds ") ? "comp-fix" : tag.startsWith("Heavy ") ? "comp-risk" : "";
@@ -1179,6 +1186,21 @@ function renderDraftUI(ev) {
   updateAmbientSplash(ev);
   const blueTeam = teamById(state.blueTeamId);
   const redTeam = teamById(state.redTeamId);
+  const status = document.getElementById("liveDemoStatus");
+  const lockButton = document.getElementById("lockGameBtn");
+  lockButton.disabled = ev.game_number >= 5;
+  lockButton.textContent = lockButton.disabled ? "Game 5 · Final game" : "Lock Picks → Next Game";
+  status.className = "live-demo-status";
+  if (state.sparMode !== "manual") {
+    const team = state.sparMode === "coach-blue" ? blueTeam : redTeam;
+    const remaining = getActiveDraftSequence().slice(ev.step_index).filter(t => !isAiTurn(t.side)).length;
+    status.textContent = ev.is_complete ? "Spar complete · See your grade"
+      : `You coach ${team.name} · ${remaining} turn${remaining === 1 ? "" : "s"} left`;
+  } else {
+    status.textContent = state.proBenchmark && state.proBenchmark.gameNumber === state.gameNumber &&
+      state.proBenchmark.blueTeamId === state.blueTeamId && state.proBenchmark.redTeamId === state.redTeamId
+      ? `Game ${ev.game_number} · ${ev.fearless_locked_count} Fearless locks · You control both teams` : "";
+  }
   const renderContext = `${state.blueTeamId}|${state.redTeamId}|${state.gameNumber}|${state.firstPickSide}`;
   const previousRender = lastDraftRender;
   const historyExtendedByOne = Boolean(
@@ -1268,7 +1290,7 @@ function renderDraftUI(ev) {
       const val = Math.abs(v) < 0.05 ? 0 : v;
       const sign = val > 0 ? "+" : "";
       const cls = val > 0.15 ? "pos" : val < -0.15 ? "neg" : "";
-      return `<span class="factor-pill ${cls}">${escapeHtml(labels[k] || k)}: ${sign}${val.toFixed(1)}%</span>`;
+      return `<span class="factor-pill ${cls}">${escapeHtml(labels[k] || k)}: ${sign}${val.toFixed(1)} pp</span>`;
     })
     .join("");
   const fProv = document.getElementById("factorProvenance");
@@ -1451,6 +1473,9 @@ function renderDraftUI(ev) {
   updateSparControls();
   renderAiCoachLog();
   scheduleDraftAutomation(ev);
+  if (ev.is_complete && justAddedAction && document.getElementById("tab-draft").classList.contains("active")) {
+    document.querySelector(".advisor-panel").scrollIntoView({ block: "nearest" });
+  }
 }
 
 async function addManualFearlessLock() {
@@ -1505,22 +1530,25 @@ function renderTurnActionBanner(ev, blueTeam, redTeam) {
     return;
   }
   const actingName = turn.side === "blue" ? (blueTeam?.name || "Blue") : (redTeam?.name || "Red");
-  const oppName = turn.side === "blue" ? (redTeam?.name || "Red") : (blueTeam?.name || "Blue");
-  if (turn.action === "ban") {
-    banner.innerHTML = `<span class="turn-mode-pill">🚫 BAN PHASE</span><span class="turn-mode-msg"><strong>${escapeHtml(actingName)} (${escapeHtml(turn.slot)})</strong> — click a champion to <strong>BAN</strong> away from ${escapeHtml(oppName)}</span>`;
-  } else {
-    banner.innerHTML = `<span class="turn-mode-pill">✅ PICK PHASE</span><span class="turn-mode-msg"><strong>${escapeHtml(actingName)} (${escapeHtml(turn.slot)})</strong> — click a champion to <strong>PICK</strong> for ${escapeHtml(actingName)}</span>`;
-  }
+  const ban = turn.action === "ban";
+  const action = isAiTurn(turn.side) && !aiTurnPaused
+    ? "AI is choosing · wait for your turn"
+    : ban ? "Remove a champion for both teams" : "Add a champion to this team";
+  banner.innerHTML = `<span class="turn-mode-pill">${ban ? "🚫 BAN PHASE" : "✅ PICK PHASE"}</span>
+    <span class="turn-mode-msg"><strong>${escapeHtml(actingName)}</strong> · ${action}</span>`;
 }
 
 function renderChampGrid() {
   const grid = document.getElementById("champGrid");
+  grid.scrollTop = 0;
   const lockedSet = new Set(getAllFearlessLocked());
   const usedSet = new Set(state.history.map((h) => h.champion));
   const q = state.champSearch.trim().toLowerCase();
   const roleF = state.champRoleFilter;
   const ev = state.lastEval;
   const rankings = ev?.candidate_rankings || {};
+  const waiting = ev?.current_turn && isAiTurn(ev.current_turn.side) && !aiTurnPaused;
+  grid.inert = Boolean(waiting);
 
   const matches = (state.bootstrap?.champions || []).filter((c) => {
     if (q && !c.name.toLowerCase().includes(q)) return false;
@@ -1572,39 +1600,39 @@ function renderChampGrid() {
     .map((c) => {
       const isLocked = lockedSet.has(c.name);
       const isUsed = usedSet.has(c.name);
-      const disabled = isLocked || isUsed || complete;
+      const disabled = isLocked || isUsed || complete || waiting;
       const badge = isLocked ? `<span class="lock-pill">G</span>` : "";
-      const role = escapeHtml(String(c.primary_role || c.roles?.[0] || "—").toUpperCase());
+      const rk = !disabled ? rankings[c.name] : null;
+      const role = escapeHtml(rk?.action === "pick" ? rk.role : c.primary_role || "—");
       const rate = Number(c.win_rate);
       const games = Number(c.games) || 0;
       const winRate = games > 0 && Number.isFinite(rate) ? `${escapeHtml(rate)}% · n=${escapeHtml(games)}` : "—";
       let scorePill = "";
-      const rk = !disabled ? rankings[c.name] : null;
       if (rk) {
         if (rk.action === "pick" && rk.delta_pp !== null && Number.isFinite(Number(rk.delta_pp))) {
           const d = Number(rk.delta_pp);
           const sign = d >= 0 ? "+" : "";
           const cls = d >= 0.4 ? "pos" : d <= -0.4 ? "neg" : "neutral";
           const prefix = rk.rank <= 3 ? `#${rk.rank} ` : "";
-          scorePill = `<span class="tile-score-pill ${cls}" title="Model win-chance impact if picked">${prefix}${sign}${d.toFixed(1)}%</span>`;
+          scorePill = `<span class="tile-score-pill ${cls}" title="Estimated change in win chance (percentage points)">${prefix}${sign}${d.toFixed(1)} pp</span>`;
         } else if (rk.action === "ban") {
           if (rk.pinch_alert) {
             scorePill = `<span class="tile-score-pill pinch" title="Fearless Pool-Pinch Ban Target">🔥 PINCH</span>`;
           } else if (Number(rk.threat) >= 55) {
             const prefix = rk.rank <= 3 ? `#${rk.rank} ` : "";
             scorePill = `<span class="tile-score-pill threat" title="Enemy Ban Threat Index (0-99)">${prefix}BAN ${escapeHtml(rk.threat)}</span>`;
-          } else if (Number(rk.threat) >= 20) {
+          } else {
             scorePill = `<span class="tile-score-pill neutral" title="Enemy Ban Threat Index (0-99)">BAN ${escapeHtml(rk.threat)}</span>`;
           }
         }
       }
       return `
-        <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""} ${rk && rk.rank <= 3 ? "ai-top-fit" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${escapeHtml(c.primary_role)}" ${disabled ? "disabled" : ""}>
+        <button type="button" class="champ-tile ${disabled ? "disabled" : ""} ${isLocked ? "fearless-locked" : ""} ${rk && rk.rank <= 3 ? "ai-top-fit" : ""}" data-champ="${escapeHtml(c.name)}" data-role="${role}" ${disabled ? "disabled" : ""}>
           ${badge}${scorePill}
           <span class="tile-img" aria-hidden="true"><img src="${compact ? champImgUrl(c.name) : champSplashUrl(c.name)}" alt="" ${compact ? "" : `data-portrait="${champImgUrl(c.name)}"`} data-fallback="${escapeHtml(champInitials(c.name))}" loading="lazy" /></span>
           <span class="tile-meta">
             <span class="tile-name" title="${escapeHtml(`${c.name} (${(c.roles || []).join("/")})`)}">${escapeHtml(c.name.toUpperCase())}</span>
-            <span class="tile-details"><span class="tile-role">${role}</span><span class="tile-wr">${winRate}</span></span>
+            <span class="tile-details"><span class="tile-role">${rk?.action === "pick" && rk.off_role ? "Off · " : ""}${role}</span><span class="tile-wr">${winRate}</span></span>
           </span>
         </button>`;
     })
@@ -1612,19 +1640,20 @@ function renderChampGrid() {
 
   grid.querySelectorAll(".champ-tile:not(.disabled)").forEach((tile) => {
     tile.addEventListener("click", () => {
-      const roleHint = state.champRoleFilter !== "ALL" ? state.champRoleFilter : "";
-      applyDraftAction(tile.dataset.champ, roleHint);
+      // Filters narrow the pool. Commit the role used to score the displayed delta.
+      applyDraftAction(tile.dataset.champ, rankings[tile.dataset.champ]?.role || "");
     });
   });
 }
 
-async function applyDraftAction(champion, roleHint = "") {
+async function applyDraftAction(champion, roleHint = "", { fromAi = false } = {}) {
   if (draftActionPending || state.history.length >= 20) return false;
   const turn = getActiveDraftSequence()[state.history.length];
   const knownChampion = state.bootstrap?.champions?.some((item) => item.name === champion);
   if (!turn || state.lastEval?.current_turn?.step !== turn.step || !knownChampion ||
       getAllFearlessLocked().includes(champion) || state.history.some((item) => item.champion === champion)) return false;
   if (turn.action === "pick" && roleHint && !(state.bootstrap?.roles || []).includes(roleHint)) return false;
+  if (isAiTurn(turn.side) && !aiTurnPaused && !fromAi) return false;
   cancelDraftAutomation();
   aiTurnPaused = false;
   draftActionPending = true;
@@ -1766,8 +1795,8 @@ async function loadAndRenderScouting() {
   document.getElementById("draftTendenciesGrid").innerHTML = `
     <div class="tend-box"><h4>Most Banned Against ${escapeHtml(d.name)}</h4>${rowList(dt.bans_against, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
     <div class="tend-box"><h4>Most Banned By ${escapeHtml(d.name)}</h4>${rowList(dt.bans_by, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
-    <div class="tend-box"><h4>Blue First Picks (B1)</h4>${rowList(dt.b1_first_picks, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
-    <div class="tend-box"><h4>Red Openers (R1–R2)</h4>${rowList(dt.r12_response_picks, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>First pick · n=${escapeHtml(dt.first_selections_n)}</h4>${rowList(dt.first_selections, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
+    <div class="tend-box"><h4>First response · n=${escapeHtml(dt.responses_n)}</h4>${rowList(dt.responses, (x) => [championLink(x.champion), `${escapeHtml(x.count)} (${escapeHtml(x.pct)}%)`])}</div>
     <div class="tend-box"><h4>Detected Flex Picks</h4>${rowList(dt.flex_picks, (x) => [championLink(x.champion), Object.entries(x.roles).map(([r,n]) => `${escapeHtml(r)}:${escapeHtml(n)}`).join(" ")])}</div>
     <div class="tend-box"><h4>Signature Champion Duos</h4>${rowList(dt.top_duos, (x) => [x.pair.map(championLink).join(" + "), `${escapeHtml(x.wins)}-${escapeHtml(x.games - x.wins)} (${escapeHtml(x.win_rate)}%)`])}</div>
   `;
@@ -1831,16 +1860,52 @@ async function loadAndRenderScouting() {
       </div>`
     : `<div class="recent-matches-empty">No recent matches for the selected filters.</div>`;
 
+  const side = d.filters.fallback_used ? "all" : d.filters.side;
+  if (state.mapMode !== "kills") {
+    const current = state.mapMode === "jungle-red" ? "red" : "blue";
+    const other = current === "red" ? "blue" : "red";
+    if (side !== "all") state.mapMode = `jungle-${side}`;
+    else if (!d.jungle_macro[current].n && d.jungle_macro[other].n) state.mapMode = `jungle-${other}`;
+  }
+  document.querySelectorAll(".map-toggles .pill").forEach(button => {
+    button.disabled = side !== "all" && !["kills", `jungle-${side}`].includes(button.dataset.mapmode);
+  });
+  updateMapLayers();
+}
+
+let mapLayer = "both";
+
+function updateMapLayers() {
+  mapLayer = "both";
+  document.querySelectorAll(".map-toggles .pill").forEach(button => {
+    const active = button.dataset.mapmode === state.mapMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  const d = state.scoutDossier;
+  const kills = state.mapMode === "kills";
+  const side = state.mapMode === "jungle-blue" ? "blue" : "red";
+  const samples = kills ? d.jungle_macro.early_kills : d.jungle_macro[side].trajectories.filter(t => t.start_side);
+  const first = samples.filter(item => kills ? item.is_team_kill : item.start_side === "top").length;
+  const second = samples.length - first;
+  const legend = document.getElementById("mapLegend");
+  const layers = kills
+    ? [["kill", "● Kills", first], ["death", "× Deaths", second]]
+    : [["top", "━ Top start", first], ["bot", "┄ Bot start", second]];
+  legend.innerHTML = layers.map(([id, text, count]) =>
+    `<button type="button" class="pill" data-layer="${id}" aria-pressed="true" ${count ? "" : "disabled"}>${text} · ${count}</button>`
+  ).join("");
+  document.getElementById("mapSample").textContent = kills
+    ? `${d.name} · Latest ${samples.length} events before 14:00 · Select a layer to isolate it`
+    : `${d.name} · Mean positions from the latest ${samples.length} classified ${side}-side paths · 1:30–5:30`;
   drawRiftMap();
 }
 
 function drawRiftMap() {
   const d = state.scoutDossier;
-  if (!d) return;
   const canvas = document.getElementById("riftCanvas");
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
+  if (!d || !canvas.clientWidth) return;
+  const { ctx, width: W, height: H } = canvasFrame(canvas);
   // Summoner's Rift GRID bounds: x in [0, 15000], y in [-300, 14700]
   const toPx = (x, y) => [(x / 15000) * W, H - ((y + 300) / 15000) * H];
 
@@ -1848,7 +1913,7 @@ function drawRiftMap() {
   // Real Summoner's Rift minimap underlay with tactical dark scrim (fallback to vector schematic)
   if (riftMapReady) {
     ctx.drawImage(riftMapImg, 0, 0, W, H);
-    ctx.fillStyle = "rgba(6, 11, 20, 0.44)";
+    ctx.fillStyle = "rgba(8, 12, 23, 0.57)";
     ctx.fillRect(0, 0, W, H);
   } else {
     ctx.fillStyle = "#081220";
@@ -1874,117 +1939,129 @@ function drawRiftMap() {
     ctx.beginPath(); ctx.moveTo(...toPx(1500, 1500)); ctx.lineTo(...toPx(13500, 13500)); ctx.stroke();
   }
 
-  // Objective Pits & Base Labels (subtle tactical callouts)
-  const drawMarker = (gx, gy, r, fill, stroke, lbl) => {
-    const [px, py] = toPx(gx, gy);
-    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fillStyle = fill; ctx.fill();
-    ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = "#ffffff"; ctx.font = "700 10px JetBrains Mono"; ctx.textAlign = "center";
-    ctx.shadowColor = "#000"; ctx.shadowBlur = 4;
-    ctx.fillText(lbl, px, py + r + 12);
-    ctx.shadowBlur = 0;
+  // Keep landmark labels outside the central crossing of the two mean paths.
+  const marker = (gx, gy, label, color, offset) => {
+    const [x, y] = toPx(gx, gy);
+    ctx.font = "700 11px 'JetBrains Mono', monospace";
+    ctx.textAlign = "center";
+    const w = ctx.measureText(label).width + 12;
+    const cx = Math.min(W - w / 2 - 3, Math.max(w / 2 + 3, x));
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2, y + offset - 9, w, 18, 6);
+    ctx.fillStyle = "rgba(10,13,19,.88)";
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, y + offset + 4);
   };
-  drawMarker(1300, 1300, 11, "rgba(0,180,255,0.28)", "#00b4ff", "BLUE");
-  drawMarker(13700, 13700, 11, "rgba(255,70,85,0.28)", "#ff4655", "RED");
-  drawMarker(5000, 10400, 10, "rgba(168,85,247,0.38)", "#c084fc", "GRUBS / BARON");
-  drawMarker(9800, 4400, 10, "rgba(245,183,0,0.34)", "#f5b700", "DRAGON");
+  marker(1300, 1300, "BLUE", "#8cd2ff", -19);
+  marker(13700, 13700, "RED", "#ffa1ae", 19);
+  marker(5000, 10400, "GRUBS", "#deb9ff", -19);
+  marker(9800, 4400, "DRAGON", "#ffdf88", 19);
 
   const sidebar = document.getElementById("mapStatsSidebar");
-
+  const bars = (title, rows, unit = "%") => `<div class="stat-box"><h4>${escapeHtml(title)}</h4>
+    ${rows.map(([label, value, color, pct = value]) => `<div class="bar-row">
+      <span class="bar-lbl">${label}</span>
+      <div class="bar-bg"><div class="bar-fg" style="background:${color};width:${safePercent(pct)}%"></div></div>
+      <span class="bar-val">${escapeHtml(value)}${unit}</span>
+    </div>`).join("")}</div>`;
+  const ps = d.summary.plate_share;
+  const plates = bars("Turret plate share", [["Top", ps.top, "var(--blue)"], ["Mid", ps.mid, "var(--gold)"], ["Bot", ps.bot, "var(--red)"]]);
+  const visible = layer => mapLayer === "both" || mapLayer === layer;
   if (state.mapMode === "kills") {
     const pts = d.jungle_macro.early_kills || [];
-    let kills = 0, deaths = 0;
+    const kills = pts.filter(k => k.is_team_kill).length;
+    const deaths = pts.length - kills;
+    canvas.setAttribute("aria-label", `${d.name} before 14 minutes · ${kills} kills, ${deaths} deaths. Layer: ${mapLayer}`);
+    const r = W < 350 ? 3 : 4;
+    ctx.lineCap = "round";
     for (const k of pts) {
-      const [px, py] = toPx(k.x, k.y);
+      if (!visible(k.is_team_kill ? "kill" : "death")) continue;
+      const [x, y] = toPx(k.x, k.y);
       ctx.beginPath();
-      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
       if (k.is_team_kill) {
-        kills++;
-        ctx.fillStyle = "rgba(16, 217, 138, 0.52)";
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(78,240,181,.78)";
+        ctx.fill();
       } else {
-        deaths++;
-        ctx.fillStyle = "rgba(255, 70, 85, 0.45)";
+        ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+        ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
       }
-      ctx.fill();
+      ctx.strokeStyle = "rgba(5,12,18,.68)";
+      ctx.lineWidth = k.is_team_kill ? 1 : 3.5;
+      ctx.stroke();
+      if (!k.is_team_kill) {
+        ctx.strokeStyle = "#ff8696";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
-    const ps = d.summary.plate_share;
-    sidebar.innerHTML = `
-      <div class="stat-box">
-        <h4>Early Skirmish Map (0–14 min)</h4>
-        <div class="muted" style="margin-bottom:8px;">Showing latest ${pts.length} kill events across filtered games.</div>
-        <div class="bar-row"><span class="bar-lbl" style="color:var(--green)">Team Kills</span><div class="bar-bg"><div class="bar-fg" style="background:var(--green);width:${safePercent(Math.round(100*kills/Math.max(1,kills+deaths)))}%"></div></div><span class="bar-val">${escapeHtml(kills)}</span></div>
-        <div class="bar-row"><span class="bar-lbl" style="color:var(--red)">Deaths</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(Math.round(100*deaths/Math.max(1,kills+deaths)))}%"></div></div><span class="bar-val">${escapeHtml(deaths)}</span></div>
-      </div>
-      <div class="stat-box">
-        <h4>Turret Plate Pressure by Lane</h4>
-        <div class="bar-row"><span class="bar-lbl">Top Lane</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(ps.top)}%"></div></div><span class="bar-val">${escapeHtml(ps.top)}%</span></div>
-        <div class="bar-row"><span class="bar-lbl">Mid Lane</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(ps.mid)}%"></div></div><span class="bar-val">${escapeHtml(ps.mid)}%</span></div>
-        <div class="bar-row"><span class="bar-lbl">Bot Lane</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(ps.bot)}%"></div></div><span class="bar-val">${escapeHtml(ps.bot)}%</span></div>
-      </div>`;
+    sidebar.innerHTML = (pts.length ? bars("Early events", [
+      ["Kills", kills, "var(--green)", 100 * kills / pts.length],
+      ["Deaths", deaths, "var(--red)", 100 * deaths / pts.length],
+    ], "") : '<p class="muted">No early events recorded for these filters.</p>') + plates;
     return;
   }
 
   const sideKey = state.mapMode === "jungle-blue" ? "blue" : "red";
   const jm = d.jungle_macro[sideKey];
   const buckets = ["90", "135", "180", "225", "270", "330"];
-
-  // Individual faint trajectories
-  for (const tr of jm.trajectories || []) {
-    const pts = buckets.filter((b) => tr.traj[b]).map((b) => toPx(tr.traj[b][0], tr.traj[b][1]));
-    if (pts.length < 2) continue;
-    ctx.strokeStyle = tr.start_side === "top" ? "rgba(0, 180, 255, 0.22)" : "rgba(245, 183, 0, 0.22)";
-    ctx.lineWidth = 1.6;
+  const colors = { top: "#65d6ff", bot: "#ffd27d" };
+  canvas.setAttribute("aria-label", `${d.name} on ${sideKey} · Mean jungle positions · ${mapLayer} starts. Ring marks the first sample, solid dot the last.`);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (const tr of jm.trajectories) {
+    if (!tr.start_side || !visible(tr.start_side)) continue;
+    ctx.strokeStyle = colors[tr.start_side] + "20";
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    for (const b of buckets) {
+      if (tr.traj[b]) ctx.lineTo(...toPx(...tr.traj[b]));
+    }
     ctx.stroke();
   }
 
-  // Bold mean clear vectors (Top-Start = Cyan, Bot-Start = Gold)
-  const drawMean = (pts, color, label) => {
-    if (!pts || pts.length < 2) return;
-    const pxPts = pts.map(([x, y, sec]) => [...toPx(x, y), sec]);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
+  for (const key of ["top", "bot"]) {
+    const path = jm.mean_paths[key];
+    if (!path || !visible(key)) continue;
+    const pixels = path.map(([x, y]) => toPx(x, y));
     ctx.beginPath();
-    ctx.moveTo(pxPts[0][0], pxPts[0][1]);
-    for (let i = 1; i < pxPts.length; i++) ctx.lineTo(pxPts[i][0], pxPts[i][1]);
+    for (const pt of pixels) ctx.lineTo(...pt);
+    ctx.strokeStyle = "#101624";
+    ctx.lineWidth = 6;
     ctx.stroke();
-    pxPts.forEach(([px, py, sec], idx) => {
-      ctx.beginPath(); ctx.arc(px, py, idx === 0 ? 6 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = color; ctx.fill();
-      if (idx === 0 || idx === pxPts.length - 1) {
-        ctx.fillStyle = "#fff"; ctx.font = "700 10px JetBrains Mono"; ctx.textAlign = "left";
-        const mm = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
-        ctx.fillText(idx === 0 ? `${label} ${mm}` : mm, px + 8, py + 3);
-      }
+    ctx.strokeStyle = colors[key];
+    ctx.lineWidth = 3;
+    if (key === "bot") ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    pixels.forEach(([x, y], index) => {
+      const start = index === 0, end = index === pixels.length - 1;
+      ctx.beginPath();
+      ctx.arc(x, y, start ? 7 : end ? 6 : 3, 0, Math.PI * 2);
+      ctx.fillStyle = start ? "#101624" : colors[key];
+      ctx.fill();
+      ctx.strokeStyle = start ? colors[key] : end ? "#fff" : "#101624";
+      ctx.lineWidth = start ? 3 : end ? 2 : 1;
+      ctx.stroke();
     });
-  };
-  drawMean(jm.mean_paths.top, "#00b4ff", "TOP-START");
-  drawMean(jm.mean_paths.bot, "#f5b700", "BOT-START");
+  }
 
-  const ps = d.summary.plate_share;
-  sidebar.innerHTML = `
-    <div class="stat-box">
-      <h4>${sideKey.toUpperCase()} Side First Clear (n=${escapeHtml(jm.n)})</h4>
-      <div class="bar-row"><span class="bar-lbl" style="color:var(--blue)">Top Start</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(jm.top_start_pct)}%"></div></div><span class="bar-val">${escapeHtml(jm.top_start_pct)}%</span></div>
-      <div class="bar-row"><span class="bar-lbl" style="color:var(--gold)">Bot Start</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(jm.bot_start_pct)}%"></div></div><span class="bar-val">${escapeHtml(jm.bot_start_pct)}%</span></div>
-    </div>
-    <div class="stat-box">
-      <h4>3:30–4:30 Jungler Presence</h4>
-      <div class="bar-row"><span class="bar-lbl">Top Sector</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(jm.gank_zone_pct.top)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.top)}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Mid Sector</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(jm.gank_zone_pct.mid)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.mid)}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Bot Sector</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(jm.gank_zone_pct.bot)}%"></div></div><span class="bar-val">${escapeHtml(jm.gank_zone_pct.bot)}%</span></div>
-    </div>
-    <div class="stat-box">
-      <h4>Turret Plate Share (Lane Focus)</h4>
-      <div class="bar-row"><span class="bar-lbl">Top</span><div class="bar-bg"><div class="bar-fg" style="width:${safePercent(ps.top)}%"></div></div><span class="bar-val">${escapeHtml(ps.top)}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Mid</span><div class="bar-bg"><div class="bar-fg gold" style="width:${safePercent(ps.mid)}%"></div></div><span class="bar-val">${escapeHtml(ps.mid)}%</span></div>
-      <div class="bar-row"><span class="bar-lbl">Bot</span><div class="bar-bg"><div class="bar-fg red" style="width:${safePercent(ps.bot)}%"></div></div><span class="bar-val">${escapeHtml(ps.bot)}%</span></div>
-    </div>`;
+  const side = sideKey === "blue" ? "Blue" : "Red";
+  const starts = jm.n ? bars(`${side} starts · n=${jm.n}`, [
+    ["Top", jm.top_start_pct, colors.top], ["Bot", jm.bot_start_pct, colors.bot],
+  ]) : `<p class="muted">No ${side} starts for these filters.</p>`;
+  const presence = jm.presence_n ? bars(`Sector 3:30–4:30 · n=${jm.presence_n}`, [
+    ["Top", jm.gank_zone_pct.top, "var(--blue)"], ["Mid", jm.gank_zone_pct.mid, "var(--gold)"],
+    ["Bot", jm.gank_zone_pct.bot, "var(--red)"],
+  ]) : '<p class="muted">No sector samples.</p>';
+  sidebar.innerHTML = starts + presence + plates;
 }
-
 /* ==================== HOW TO WIN COACH BRIEF ==================== */
 
 async function loadAndRenderBrief() {
@@ -2004,14 +2081,17 @@ async function loadAndRenderBrief() {
       const summary = data.summary?.[team];
       if (!summary?.gd15_samples) return "No GD@15 sample";
       const conversion = summary.ahead15_n ? `${summary.ahead15_win_pct}% (n=${summary.ahead15_n})` : "—";
-      return `Avg GD@15 ${signedGold(summary.avg_gd15)} · Ahead@15 conversion ${conversion}`;
+      return `Gold lead at 15 min ${signedGold(summary.avg_gd15)} (n=${summary.gd15_samples}) · Wins from 1k ahead ${conversion}`;
     };
+    const sample = team => `${team.name} · ${team.fallback_used ? "all seasons" : "2026"} (n=${team.sample})`;
+    const deep = split => split.games ? `${split.win_rate}%` : "—";
+    const ours = data.our_fearless_splits["G3+"], theirs = data.opp_fearless_splits["G3+"];
     content.innerHTML = `
     <div class="kpi-grid">
       <div class="kpi-card"><div class="kpi-label">Head-to-Head (25–26)</div><div class="kpi-val">${escapeHtml(h2h.our_wins)} – ${escapeHtml(h2h.opp_wins)}</div><div class="kpi-sub">Total ${escapeHtml(h2h.games)} pro games</div></div>
       <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Blue)</div><div class="kpi-val" style="color:var(--blue)">${escapeHtml(data.pre_draft_odds.our_blue_win_pct)}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Red)</div></div>
       <div class="kpi-card"><div class="kpi-label">${escapeHtml(data.our_team.name)} (On Red)</div><div class="kpi-val" style="color:var(--gold)">${escapeHtml(data.pre_draft_odds.our_red_win_pct)}%</div><div class="kpi-sub">Pre-draft vs ${escapeHtml(data.opp_team.name)} (Blue)</div></div>
-      <div class="kpi-card"><div class="kpi-label">Fearless G3+ Edge</div><div class="kpi-val">${escapeHtml(data.our_fearless_splits["G3+"].win_rate)}% vs ${escapeHtml(data.opp_fearless_splits["G3+"].win_rate)}%</div><div class="kpi-sub">Our G3+ vs Opp G3+ WR</div></div>
+      <div class="kpi-card"><div class="kpi-label">Game 3–5 win rate</div><div class="kpi-val">${escapeHtml(deep(ours))} vs ${escapeHtml(deep(theirs))}</div><div class="kpi-sub">Our n=${escapeHtml(ours.games)} · Opponent n=${escapeHtml(theirs.games)}</div></div>
     </div>
 
     <div class="wc-grid">
@@ -2031,7 +2111,7 @@ async function loadAndRenderBrief() {
       <div class="panel-head">
         <div>
           <h3>Side-by-Side Macro Comparison: ${escapeHtml(data.our_team.name)} vs ${escapeHtml(data.opp_team.name)}</h3>
-          <span class="muted">2026 pro sample · ${escapeHtml(data.our_team.name)} (n=${escapeHtml(data.our_team.sample)}) vs ${escapeHtml(data.opp_team.name)} (n=${escapeHtml(data.opp_team.sample)})</span>
+          <span class="muted">${escapeHtml(sample(data.our_team))} vs ${escapeHtml(sample(data.opp_team))}</span>
         </div>
       </div>
       <p class="muted">${escapeHtml(data.our_team.name)}: ${escapeHtml(tempoSummary("our"))}<br>${escapeHtml(data.opp_team.name)}: ${escapeHtml(tempoSummary("opp"))}</p>
@@ -2042,7 +2122,7 @@ async function loadAndRenderBrief() {
           <div class="mirror-row">
             <span class="mirror-val blue">${m.our_samples === 0 ? "—" : escapeHtml(`${m.our}${m.unit}`)}</span>
             <div class="mirror-track left"><div class="mirror-fill-blue" style="width:${safePercent(m.our)}%"></div></div>
-            <span class="mirror-lbl">${escapeHtml(m.metric)}</span>
+            <span class="mirror-lbl">${escapeHtml(m.metric)}${m.our_samples != null ? `<small> n=${escapeHtml(m.our_samples)} / ${escapeHtml(m.opp_samples)}</small>` : ""}</span>
             <div class="mirror-track"><div class="mirror-fill-red" style="width:${safePercent(m.opp)}%"></div></div>
             <span class="mirror-val red">${m.opp_samples === 0 ? "—" : escapeHtml(`${m.opp}${m.unit}`)}</span>
           </div>`
@@ -2192,7 +2272,7 @@ function renderMethodology() {
     <div class="card">
       <h3>Walk-Forward ML Draft Model Validation (Zero Data Leakage)</h3>
       <p class="muted" style="margin:6px 0 10px;">
-        Trained chronologically on official 2025–2026 GRID pro matches across LCK, LEC, LTA, and LCS. Every feature for game <em>t</em> is computed strictly from games prior to <em>t</em>.
+        Tested on completed drafts. Each game's team and champion statistics use earlier games only. Live partial drafts and retrospective replays use the final model and are estimates.
       </p>
       <table class="metric-table">
         <thead><tr><th>Model</th><th>Accuracy</th><th>Brier ↓</th><th>Log Loss ↓</th><th>ROC-AUC ↑</th></tr></thead>
@@ -2206,7 +2286,7 @@ function renderMethodology() {
     <div class="card">
       <h3>Probability Calibration &amp; 95% Bootstrap CI vs Elo</h3>
       <p class="muted" style="margin:6px 0 10px;">
-        When FearlessLens predicts a win chance, pro outcomes track closely along the ideal diagonal (dashed gold). Paired bootstrap confirms statistically significant gains over Elo alone (p &lt; 0.01).
+        Each point compares predicted Blue win chance with actual wins in one fifth of the test games. Gold shows perfect calibration. The intervals below resample the same games for both models.
       </p>
       ${renderCalibrationSvg(v.calibration_bins)}
       ${ciHtml}
@@ -2215,7 +2295,7 @@ function renderMethodology() {
     <div class="card">
       <h3>Fearless Series-Depth Validation (Game 1 vs Deep Game 3–5)</h3>
       <p class="muted" style="margin:6px 0 10px;">
-        Our largest out-of-sample advantage over Elo-only happens in deep Hard Fearless games (Game 3–5, 20–40 champions locked), where roster pool depth and matchup draft features dominate.
+        Games 3–5 show the largest observed accuracy lift over Elo. These smaller groups describe performance by series stage and cannot establish which features caused the difference.
       </p>
       <table class="metric-table">
         <thead><tr><th>Series Stage</th><th>n</th><th>FearlessLens</th><th>Elo Only</th><th>Lift</th><th>Brier ↓</th></tr></thead>
@@ -2262,6 +2342,7 @@ async function loadAndRenderAudit(seriesId = "", gameNumber = null) {
 }
 
 function activateTab(tabName) {
+  const changed = !document.getElementById(`tab-${tabName}`).classList.contains("active");
   if (tabName !== "draft") {
     cancelDraftAutomation();
     demoLoadToken++;
@@ -2279,9 +2360,21 @@ function activateTab(tabName) {
   const activeTab = document.querySelector(`.nav-tab[data-tab="${tabName}"]`);
   const sectionTitle = document.getElementById("activeSectionTitle");
   if (activeTab && sectionTitle) sectionTitle.textContent = activeTab.textContent.trim();
+  if (changed) {
+    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    scrollToStage();
+  }
   if (tabName === "draft" && state.lastEval && Number(state.lastEval.step_index) === state.history.length) {
     scheduleDraftAutomation(state.lastEval);
   }
+}
+
+function scrollToStage() {
+  // On tablets the sidebar stacks above the board. Land on the decision.
+  const stage = document.querySelector(".app-stage");
+  const top = window.matchMedia("(max-width: 1024px)").matches
+    ? window.scrollY + stage.getBoundingClientRect().top : 0;
+  window.scrollTo({ top, behavior: "instant" });
 }
 
 async function openDraftAuditForMatch(button) {
@@ -2328,7 +2421,7 @@ function renderAuditGamesStrip() {
             Winner: <strong style="color:var(--green)">${escapeHtml(g.winner_team_name)}</strong> (${escapeHtml(g.winner_side).toUpperCase()})
           </div>
           <div style="font-family:var(--font-mono);font-size:11.5px;margin-top:4px;">
-            Blue EV: ${escapeHtml(g.pre_draft_blue_pct)}% &rarr; ${escapeHtml(g.post_draft_blue_pct)}%
+            Blue ${escapeHtml(g.pre_draft_blue_pct)}% → ${escapeHtml(g.post_draft_blue_pct)}%
             <span style="color:${shiftCol}">(${shiftSign}${escapeHtml(g.draft_shift_blue_pp)} pp)</span>
           </div>
         </button>`;
@@ -2344,6 +2437,134 @@ function renderAuditGamesStrip() {
   });
 }
 
+// Draw in CSS pixels at the display's pixel density, including after a tab resize.
+function canvasFrame(canvas) {
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  const ctx = canvas.getContext("2d");
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  ctx.scale(scale, scale);
+  return { ctx, width, height };
+}
+
+let auditStep = 0;
+
+function drawAuditChart() {
+  const game = state.auditData?.games[state.auditGameIdx];
+  const canvas = document.getElementById("auditCanvas");
+  if (!game || !canvas.clientWidth) return;
+  const { ctx, width, height } = canvasFrame(canvas);
+  const points = game.timeline;
+  const last = points.length - 1;
+  const selected = points[auditStep];
+  const biggest = game.biggest_swing?.step;
+  const left = 42, right = width - 19, top = 37, bottom = height - 30;
+  const values = points.map(p => p.blue_win_pct);
+  const low = Math.max(0, Math.floor((Math.min(...values) - 3) / 5) * 5);
+  const high = Math.min(100, Math.ceil((Math.max(...values) + 3) / 5) * 5);
+  const x = step => left + (right - left) * step / last;
+  const y = pct => top + (bottom - top) * (high - pct) / (high - low);
+  const line = (x1, y1, x2, y2, color, weight = 1) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = weight;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+
+  ctx.font = "600 11px 'JetBrains Mono', monospace";
+  ctx.textAlign = "center";
+  // Use recorded actions, including games with fewer than 20 recorded steps.
+  for (let start = 1; start <= last;) {
+    let end = start;
+    const ban = points[start].type === "ban";
+    while (end < last && points[end + 1].type === points[start].type) end++;
+    const x1 = x(start - 0.5), x2 = x(Math.min(last, end + 0.5));
+    ctx.fillStyle = ban ? "rgba(244,130,150,.055)" : "rgba(91,182,255,.065)";
+    ctx.fillRect(x1, 5, x2 - x1, bottom - 5);
+    ctx.fillStyle = ban ? "#ffadbb" : "#a5d8ff";
+    ctx.fillText(ban ? "BAN" : "PICK", (x1 + x2) / 2, 21);
+    start = end + 1;
+  }
+  ctx.textAlign = "right";
+  const interval = high - low > 30 ? 10 : 5;
+  for (let pct = Math.ceil(low / interval) * interval; pct <= high; pct += interval) {
+    const baseline = pct === 50;
+    ctx.setLineDash(baseline ? [5, 4] : []);
+    line(left, y(pct), right, y(pct), baseline ? "#adb9cd88" : "#d1e5ff22");
+    ctx.fillStyle = "#c3cfdf";
+    ctx.fillText(`${pct}%`, left - 7, y(pct) + 4);
+  }
+  ctx.setLineDash([]);
+  const fill = ctx.createLinearGradient(0, top, 0, bottom);
+  fill.addColorStop(0, "rgba(91,191,255,.26)");
+  fill.addColorStop(1, "rgba(91,191,255,.02)");
+  ctx.beginPath();
+  points.forEach(p => ctx.lineTo(x(p.step), y(p.blue_win_pct)));
+  ctx.strokeStyle = "#70caff";
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(left, bottom);
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  ctx.textAlign = "center";
+  for (const p of points) {
+    const px = x(p.step), py = y(p.blue_win_pct);
+    const key = p.step === biggest, active = p.step === auditStep;
+    const color = key ? "#ffcf78" : active ? "#fff" : "#9adaff";
+    if (active || key) line(px, top, px, bottom, color + "99", 1.5);
+    ctx.beginPath();
+    ctx.arc(px, py, active ? 6 : key ? 5 : p.type === "pick" ? 3.8 : 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = key || active || p.type === "pick" ? color : "#121a28";
+    ctx.fill();
+    ctx.strokeStyle = active ? "#fff" : key ? "#ffcf78" : "#5baae0";
+    ctx.lineWidth = active ? 2 : 1;
+    ctx.stroke();
+    const stride = width < 460 ? 5 : width < 750 ? 2 : 1;
+    if (p.step % stride === 0 || p.step === last && last % stride > stride / 2) {
+      ctx.fillStyle = active || key ? color : "#bdc9db";
+      ctx.fillText(String(p.step), px, height - 10);
+    }
+  }
+
+  const label = selected.side === "red" ? game.red_team_name : game.blue_team_name;
+  const turn = auditStep ? `${label} ${selected.type === "ban" ? "banned" : "picked"} ${selected.champion}` : "Before draft";
+  const change = selected.delta_blue_pp;
+  const detail = `Step ${auditStep} · ${turn} · Blue ${selected.blue_win_pct}% (${change > 0 ? "+" : ""}${change} pp)`;
+  document.getElementById("auditReadout").textContent = detail;
+  canvas.setAttribute("aria-valuemax", last);
+  canvas.setAttribute("aria-valuenow", auditStep);
+  canvas.setAttribute("aria-valuetext", detail);
+  const fork = document.getElementById("auditForkBtn");
+  fork.textContent = `Fork from Step ${Math.max(1, auditStep)} ↗`;
+  fork.disabled = !canFork(game, Math.max(1, auditStep));
+  canvas.onclick = event => {
+    const ratio = (event.offsetX - left) / (right - left);
+    auditStep = Math.max(0, Math.min(last, Math.round(ratio * last)));
+    drawAuditChart();
+  };
+  canvas.onkeydown = event => {
+    const steps = { ArrowLeft: auditStep - 1, ArrowDown: auditStep - 1, ArrowRight: auditStep + 1,
+      ArrowUp: auditStep + 1, Home: 0, End: last };
+    if (!Object.hasOwn(steps, event.key)) return;
+    event.preventDefault();
+    auditStep = Math.max(0, Math.min(last, steps[event.key]));
+    drawAuditChart();
+  };
+}
+
+function canFork(game, step) {
+  const sequence = getActiveDraftSequence(game.timeline[1]?.side);
+  return game.timeline.slice(1, step).every((p, i) =>
+    p.type === sequence[i]?.action && p.side === sequence[i].side &&
+    (p.type !== "pick" || !game.fearless_locked_before.includes(p.champion)));
+}
+
 function renderAuditSelectedGame() {
   const d = state.auditData;
   if (!d || !d.games.length) return;
@@ -2352,7 +2573,7 @@ function renderAuditSelectedGame() {
   document.getElementById("auditChartTitle").textContent =
     `Game ${g.game_number} Draft Audit: ${g.blue_team_name} (Blue) vs ${g.red_team_name} (Red)`;
   document.getElementById("auditChartSub").textContent =
-    `Patch ${g.patch} · ${g.fearless_locked_before.length} champions Fearless-locked entering Game ${g.game_number} · Actual Winner: ${g.winner_team_name}`;
+    `Patch ${g.patch} · ${g.fearless_locked_before.length} locked · Winner: ${g.winner_team_name} · Current model applied to the recorded draft`;
 
   const shiftSign = g.draft_shift_blue_pp >= 0 ? "+" : "";
   document.getElementById("auditShiftBadges").innerHTML = `
@@ -2360,111 +2581,30 @@ function renderAuditSelectedGame() {
     <span class="mono-chip gold">Post-Draft Blue: ${escapeHtml(g.post_draft_blue_pct)}% (${shiftSign}${escapeHtml(g.draft_shift_blue_pp)} pp)</span>
   `;
 
-  // Draw crisp 20-step Win-Probability Swing Line Chart
-  const canvas = document.getElementById("auditCanvas");
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
-  const padL = 52, padR = 24, padT = 26, padB = 34;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const tl = g.timeline || [];
-  const maxStep = Math.max(20, tl.length - 1);
-
-  const xOf = (s) => padL + (s / maxStep) * plotW;
-  const yOf = (pct) => padT + ((100 - pct) / 100) * plotH;
-
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = "#07111e";
-  ctx.fillRect(0, 0, W, H);
-
-  // Phase shaded columns
-  const phases = [
-    { start: 0, end: 6, label: "BAN P1", fill: "rgba(255,70,85,0.04)" },
-    { start: 6, end: 12, label: "PICK P1", fill: "rgba(0,180,255,0.05)" },
-    { start: 12, end: 16, label: "BAN P2", fill: "rgba(255,70,85,0.04)" },
-    { start: 16, end: 20, label: "PICK P2", fill: "rgba(0,180,255,0.05)" },
-  ];
-  for (const ph of phases) {
-    const x1 = xOf(ph.start), x2 = xOf(ph.end);
-    ctx.fillStyle = ph.fill;
-    ctx.fillRect(x1, padT, x2 - x1, plotH);
-    ctx.fillStyle = "rgba(142,162,196,0.75)";
-    ctx.font = "700 10px JetBrains Mono";
-    ctx.textAlign = "center";
-    ctx.fillText(ph.label, (x1 + x2) / 2, padT - 8);
-  }
-
-  // Y gridlines (20, 40, 50, 60, 80%)
-  for (const pct of [20, 35, 50, 65, 80]) {
-    const y = yOf(pct);
-    ctx.strokeStyle = pct === 50 ? "rgba(255,255,255,0.35)" : "rgba(148,179,224,0.1)";
-    ctx.setLineDash(pct === 50 ? [6, 5] : []);
-    ctx.lineWidth = pct === 50 ? 1.5 : 1;
-    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = "#8ea2c4";
-    ctx.font = "600 10.5px JetBrains Mono";
-    ctx.textAlign = "right";
-    ctx.fillText(`${pct}%`, padL - 8, y + 3.5);
-  }
-
-  if (tl.length >= 2) {
-    // Area fill relative to 50%
-    ctx.beginPath();
-    ctx.moveTo(xOf(tl[0].step), yOf(50));
-    for (const pt of tl) ctx.lineTo(xOf(pt.step), yOf(pt.blue_win_pct));
-    ctx.lineTo(xOf(tl[tl.length - 1].step), yOf(50));
-    ctx.closePath();
-    ctx.fillStyle = "rgba(0, 180, 255, 0.14)";
-    ctx.fill();
-
-    // Main probability curve
-    ctx.strokeStyle = "#00b4ff";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    tl.forEach((pt, i) => {
-      const px = xOf(pt.step), py = yOf(pt.blue_win_pct);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-
-    // Points & Turning-Point Halo
-    const bigStep = g.biggest_swing ? g.biggest_swing.step : -1;
-    for (const pt of tl) {
-      const px = xOf(pt.step), py = yOf(pt.blue_win_pct);
-      const isBig = pt.step === bigStep;
-      ctx.beginPath();
-      ctx.arc(px, py, isBig ? 7 : (pt.type === "pick" ? 4.5 : 3), 0, Math.PI * 2);
-      ctx.fillStyle = isBig ? "#f5b700" : (pt.side === "red" ? "#ff4655" : "#00b4ff");
-      ctx.fill();
-      if (isBig) {
-        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
-        ctx.fillStyle = "#f5b700"; ctx.font = "700 11px JetBrains Mono"; ctx.textAlign = "center";
-        const sgn = pt.delta_blue_pp >= 0 ? "+" : "";
-        ctx.fillText(`KEY TURN #${pt.step}: ${pt.champion} (${sgn}${pt.delta_blue_pp} pp)`, Math.min(W - 140, Math.max(140, px)), py - 12);
-      }
-      if (pt.step % 2 === 0) {
-        ctx.fillStyle = "#8ea2c4"; ctx.font = "600 10px JetBrains Mono"; ctx.textAlign = "center";
-        ctx.fillText(`S${pt.step}`, px, H - 10);
-      }
-    }
-  }
-
+  const tl = g.timeline;
+  auditStep = g.biggest_swing?.step ?? 0;
+  document.getElementById("auditAxisTitle").textContent = `${g.blue_team_name} · Blue win chance`;
+  drawAuditChart();
   // Callout bar
   const big = g.biggest_swing;
   const callouts = [];
   if (big) {
     const sgn = big.delta_blue_pp >= 0 ? "+" : "";
-    callouts.push(`<div class="callout-chip gold">Biggest Draft Swing: Step #${escapeHtml(big.step)} (${escapeHtml(big.side).toUpperCase()} picked ${escapeHtml(big.champion)} · ${sgn}${escapeHtml(big.delta_blue_pp)} pp Blue EV)</div>`);
+    callouts.push(`<button type="button" class="callout-chip gold" id="auditBiggest">Biggest swing · #${escapeHtml(big.step)} ${escapeHtml(big.champion)} · Blue ${sgn}${escapeHtml(big.delta_blue_pp)} pp</button>`);
   }
   if (g.squeezed_roles && g.squeezed_roles.length) {
     callouts.push(`<div class="callout-chip">Fearless Pool Squeeze entering G${escapeHtml(g.game_number)}: ${g.squeezed_roles.slice(0, 3).map(escapeHtml).join(" · ")}</div>`);
   } else {
-    callouts.push(`<div class="callout-chip">Fearless Pool Status entering G${escapeHtml(g.game_number)}: All starting roles had ≥3 proven picks available</div>`);
+    callouts.push(`<div class="callout-chip">No pool warnings entering Game ${escapeHtml(g.game_number)}</div>`);
+  }
+  if (!canFork(g, tl.length)) {
+    callouts.push('<div class="callout-chip">Only turns with a complete, legal Fearless history can be forked.</div>');
   }
   document.getElementById("auditCalloutBar").innerHTML = callouts.join("");
+  document.getElementById("auditBiggest")?.addEventListener("click", () => {
+    auditStep = big.step;
+    drawAuditChart();
+  });
 
   // Turn-by-turn breakdown table with Fork button
   const rowsHtml = tl
@@ -2482,7 +2622,7 @@ function renderAuditSelectedGame() {
           <td>${pt.role ? `<span class="role-tag">${escapeHtml(pt.role)}</span> ${escapeHtml(pt.player_name)}` : `<span class="muted">—</span>`}</td>
           <td style="font-family:var(--font-mono)">${escapeHtml(pt.blue_win_pct)}%</td>
           <td style="font-family:var(--font-mono);color:${dCol}">${pt.type === "pick" ? `${sgn}${escapeHtml(pt.delta_blue_pp)} pp` : "—"}</td>
-          <td><button class="btn btn-secondary btn-sm fork-btn" data-step="${escapeHtml(pt.step)}">Fork from Step ${escapeHtml(pt.step)} &#8599;</button></td>
+          <td><button class="btn btn-secondary btn-sm fork-btn" data-step="${escapeHtml(pt.step)}" ${canFork(g, pt.step) ? "" : "disabled"}>Fork from Step ${escapeHtml(pt.step)} &#8599;</button></td>
         </tr>`;
     })
     .join("");
@@ -2529,7 +2669,7 @@ function buildAuditForkSnapshot(d, gameIndex, targetStep) {
   };
 }
 
-async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = state.auditGameIdx) {
+async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = state.auditGameIdx, mode = null) {
   if (!d) return;
   cancelDraftAutomation();
   aiTurnPaused = false;
@@ -2537,6 +2677,9 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
   state.lastEval = null;
   const snapshot = buildAuditForkSnapshot(d, gameIndex, targetStep);
   if (!snapshot) return;
+  state.sparMode = mode ?? "manual";
+  // A table/chart fork must stay on the requested decision until the coach acts.
+  if (mode === null) state.stageClockEnabled = false;
   // Configure War Room with exact matchup, prior Fearless lockouts, and steps 1..(targetStep-1)
   state.blueTeamId = snapshot.blueTeamId;
   state.redTeamId = snapshot.redTeamId;
@@ -2568,7 +2711,7 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
   // Switch active tab to Fearless War Room
   activateTab("draft");
   await evaluateAndRenderDraft();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (document.getElementById("tab-draft").classList.contains("active")) scrollToStage();
 }
 
 /* ==================== SERIES REPLAY LOADER ==================== */
@@ -2615,17 +2758,11 @@ async function loadC9Demo({ sparVsAi = false } = {}) {
     }
     if (gameIndex < 0) throw new Error("The selected series has no Game 4 audit.");
 
-    if (loadToken !== demoLoadToken || draftEvalRequest !== previousDraftRequest || !document.getElementById("tab-draft").classList.contains("active")) {
-      status.textContent = "Demo cancelled; your current selection was kept.";
+    if (loadToken !== demoLoadToken || draftEvalRequest !== previousDraftRequest) {
+      status.textContent = "Demo cancelled. Your current selection was kept.";
       return;
     }
-    state.sparMode = sparVsAi ? "coach-blue" : "manual";
-    updateSparControls();
-    await forkAuditAtStep(13, auditData, gameIndex);
-    const lockCount = Object.values(state.seriesLockedByGame).reduce((total, champions) => total + champions.length, 0);
-    status.textContent = sparVsAi
-      ? `Sparring vs Cloud9 Kia AI · 4 turns left — out-draft real G4!`
-      : `Game 4 loaded · ${lockCount} Fearless locks · First pick: ${state.firstPickSide.toUpperCase()}.`;
+    await forkAuditAtStep(13, auditData, gameIndex, sparVsAi ? "coach-blue" : "manual");
   } catch (error) {
     status.className = "live-demo-status error";
     status.textContent = `Demo unavailable: ${error.message || "audit could not be loaded"}`;
@@ -2641,13 +2778,14 @@ async function loadSelectedReplay() {
   cancelDraftAutomation();
   const loadToken = ++replayLoadToken;
   const draftRequest = ++draftEvalRequest;
-  state.lastEval = null;
   const sid = document.getElementById("replaySelect").value;
   if (!sid) return;
   const rep = await apiGet(`/api/series/${sid}`);
   if (loadToken !== replayLoadToken || draftRequest !== draftEvalRequest || !rep.games.length) return;
 
   // Load into the final game of the series so coaches immediately see real Fearless lockouts!
+  state.proBenchmark = null;
+  state.sparMode = "manual";
   state.aiCoachLog = [];
   state.lastEval = null;
   aiTurnPaused = false;
@@ -2669,7 +2807,9 @@ async function loadSelectedReplay() {
   state.firstPickSide = targetGame.draft_actions?.[0]?.side === "red" ? "red" : "blue";
   state.history = []; // Ready to simulate the decider game draft with all prior games Fearless-locked!
   resetDraftRenderBaseline();
+  activateTab("draft");
   await evaluateAndRenderDraft();
+  scrollToStage();
 }
 
 /* ==================== BOOTSTRAP & EVENTS ==================== */
@@ -2692,13 +2832,16 @@ function wireTabList(tabs, select) {
 async function init() {
   const data = await apiGet("/api/bootstrap");
   state.bootstrap = data;
+  document.getElementById("auditForkBtn").addEventListener("click", () => forkAuditAtStep(Math.max(1, auditStep)));
+  new ResizeObserver(drawAuditChart).observe(document.getElementById("auditCanvas"));
+  new ResizeObserver(drawRiftMap).observe(document.getElementById("riftCanvas"));
   document.getElementById("fearlessChampDatalist").innerHTML = data.champions
     .map((champion) => `<option value="${escapeHtml(champion.name)}"></option>`)
     .join("");
 
   const v = data.model_validation;
   const accBadge = document.getElementById("modelAccBadge");
-  accBadge.textContent = `${(v.model_accuracy * 100).toFixed(1)}% Verified · n=${v.test_games} Pro Games ↗`;
+  accBadge.textContent = `${(v.model_accuracy * 100).toFixed(1)}% test accuracy · n=${v.test_games} games ↗`;
   accBadge.addEventListener("click", () => activateTab("methodology"));
 
   // Populate team selectors
@@ -2826,6 +2969,7 @@ async function init() {
     });
   });
   document.getElementById("lockGameBtn").addEventListener("click", async () => {
+    if (state.gameNumber >= 5) return;
     cancelDraftAutomation();
     aiTurnPaused = false;
     state.aiCoachLog = [];
@@ -2862,6 +3006,7 @@ async function init() {
     state.aiCoachLog = [];
     state.proBenchmark = null;
     state.gameNumber = 1;
+    state.sparMode = "manual";
     state.firstPickSide = "blue";
     state.seriesLockedByGame = {};
     state.history = [];
@@ -3026,11 +3171,18 @@ async function init() {
   });
   document.querySelectorAll(".map-toggles .pill").forEach((b) => {
     b.addEventListener("click", () => {
-      document.querySelectorAll(".map-toggles .pill").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
       state.mapMode = b.dataset.mapmode;
-      drawRiftMap();
+      updateMapLayers();
     });
+  });
+  document.getElementById("mapLegend").addEventListener("click", event => {
+    const button = event.target.closest("[data-layer]");
+    if (!button) return;
+    mapLayer = mapLayer === button.dataset.layer ? "both" : button.dataset.layer;
+    for (const layer of button.parentElement.children) {
+      layer.setAttribute("aria-pressed", String(mapLayer === "both" || mapLayer === layer.dataset.layer));
+    }
+    drawRiftMap();
   });
 
   document.getElementById("printBriefBtn").addEventListener("click", () => window.print());

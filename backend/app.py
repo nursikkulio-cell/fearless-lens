@@ -222,6 +222,10 @@ def _validated_draft_args(req: DraftEvalRequest, eng: ScoutingEngine) -> dict[st
     unknown_teams = {req.blue_team_id, req.red_team_id} - eng.teams.keys()
     if unknown_teams:
         raise HTTPException(status_code=404, detail=f"Unknown team: {sorted(unknown_teams)[0]}")
+    for picks in (req.blue_picks, req.red_picks):
+        roles = [pick.role for pick in picks if pick.role]
+        if len(roles) != len(set(roles)):
+            raise HTTPException(status_code=422, detail="Each team can assign a role only once")
     current_picks = req.blue_picks + req.red_picks
     current_champions = req.blue_bans + req.red_bans + [pick.champion for pick in current_picks]
     if len(current_champions) != len(set(current_champions)):

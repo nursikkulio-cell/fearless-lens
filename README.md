@@ -40,11 +40,13 @@ FearlessLens replaces ad-hoc scouting spreadsheets with an interactive, data-bac
 
 ## Built with JetBrains Tools
 
-This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 13-sprint AI-Powered Workflow Story, multi-model Red-Team audit ([docs/submission-audit.md](docs/submission-audit.md)), and verification walkthrough (`37/37 pytest`).
+This project was developed, tested, and extended using **PyCharm 2026.3.0.2**, **JetBrains Air**, and **Junie** (JetBrains AI Ultimate), independently peer-reviewed via multi-model council audits ([docs/submission-audit.md](docs/submission-audit.md) & [docs/codex-coach-audit.md](docs/codex-coach-audit.md)), plus a reproducible Jupyter research notebook ([notebooks/fearless_macro_research.ipynb](notebooks/fearless_macro_research.ipynb)) ready for **PyCharm Scientific / DataSpell**. See **[AI_SHOWCASE.md](AI_SHOWCASE.md)** for the full 14-sprint AI-Powered Workflow Story and verification walkthrough (`43/43 pytest`).
 
 ![FearlessLens 30-Second Stage Cockpit — PICK Phase Banner & AI-Ranked 16:10 Splash Grid](docs/images/visionos_glass_redesign.png)
 
 ![FearlessLens 60-Second Spar G4 vs Cloud9 AI Coach Draft Grade (20/20)](docs/images/coach_draft_grade.png)
+
+![FearlessLens Tier-1 GRID 10-Player Telemetry & Enlarged Summoner's Rift Tactical Map](docs/images/tactical_map_v2.png)
 
 ![FearlessLens Walk-Forward ML Validation, Calibration Curve & 95% Bootstrap CI](docs/images/ml_calibration_validation.png)
 

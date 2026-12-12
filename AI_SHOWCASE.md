@@ -210,6 +210,20 @@ Even after the VisionOS visual overhaul, a candid usability critique from the co
 
 ---
 
+### Case Study #14: Multi-Model "Council" Peer Review (Coach & Judge Audit via Codex — `38/50 → 44/50`, `43/43 pytest`)
+
+Inspired directly by JetBrains PM Gleb Melnikov's Dec 9 office-hours recommendation (*peer-reviewing agent output with an independent model "council"*), we ran a fresh, zero-context **2-person Cloud9 Head Coach + Hackathon Judge audit** via **Codex** (`docs/codex-coach-audit.md`) across all 5 official judging criteria (`1440×900`, `1280×720`, `900×800`, and A4/Letter print):
+- **5 Real P1 Defects Caught & Fixed (0 P0s):**
+  1. **Role Collision Protection:** Filtering `MID` after `Ryze` (MID) was already locked could bind a second champion to the same role — fixed both draft endpoints to reject duplicate team roles (`HTTP 422`) and commit each card's scored role cleanly.
+  2. **AI Turn Ownership & Cross-Tab Demo Launch:** Locked all `#champGrid` tiles while Opponent AI Coach is thinking, paused automation cleanly on `Fork from Step N`, and enabled sidebar demos (`⚡ C9 G4 Demo`, `⚔️ Spar G4 vs C9 AI`) from any tab.
+  3. **Season 2026 First Selection Pick-Order Accuracy & Red-Side Map Population:** Fixed Red-only scouting filter to switch automatically to Red Jungle paths instead of displaying `0 Blue starts`, and aligned opener tendencies & AI habits with true pick order (capturing Cloud9's 31 Red First Selections across 44 Red-side games in 2026).
+  4. **Evidence Precision & Performance:** Verified all 3,394 full/partial ML predictions bit-for-bit after optimizing `DraftPredictor` inference (`p95 < 22 ms` across BAN/PICK/AI endpoints), separated projected EV from historical outcomes, and verified 1-page A4/Letter Coach Brief print.
+  5. **Responsive 1080px Stacking + 3 Visual Upgrades:** Prevented center-column squeeze at `1080px`, upgraded **Draft Audit** with an interactive click/keyboard-navigable swing chart opening on the biggest turning point with direct fork, and enlarged the **Summoner's Rift Tactical Map** to `490×490 px` with distinct solid/dashed jungle paths and selectable kill/death layers (**43/43 pytest** green, `0` console errors).
+
+![FearlessLens Tier-1 10-Player Telemetry & Enlarged 490px Summoner's Rift Tactical Map](docs/images/tactical_map_v2.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |
@@ -221,7 +235,7 @@ Even after the VisionOS visual overhaul, a candid usability critique from the co
 
 ## Supporting Artifacts in This Repository
 - `.idea/` — PyCharm 2026.3 project configuration (`fearless-lens.iml`, `modules.xml`, `misc.xml`, `vcs.xml`, `inspectionProfiles/`).
-- `tests/test_engine.py` — 37 automated backend/API/ML/calibration/ranking/security/telemetry/AI-coach/notebook regression tests verified inside PyCharm & JetBrains Air.
+- `tests/test_engine.py` — 43 automated backend/API/ML/calibration/ranking/role-integrity/security/telemetry/AI-coach/notebook regression tests verified across PyCharm, JetBrains Air & Codex.
 - `notebooks/fearless_macro_research.ipynb` — Reproducible quantitative research notebook for PyCharm Scientific / JetBrains DataSpell (zero raw GRID data committed).
-- `docs/submission-audit.md` — Full independent Red-Team security, accessibility & license hygiene audit report generated inside JetBrains Air.
+- `docs/submission-audit.md` & `docs/codex-coach-audit.md` — Independent multi-model Red-Team & Coach/Judge peer-review audit reports.
 - `docs/images/` — Unedited screenshots from PyCharm 2026.3, JetBrains Air / Junie, and the live FearlessLens UI.

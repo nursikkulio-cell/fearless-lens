@@ -510,7 +510,10 @@ class DraftPredictor:
         # Pad unfilled slots (up to 5) with neutral team priors so partial drafts (e.g. 1 pick vs 0 picks)
         # do not produce artificial step-function cliffs on step 7; at 5 picks this is identical to full 5v5.
         n_open = max(0, 5 - len(picked_elos))
-        p_elo = float(np.mean(picked_elos + [t_elo] * n_open))
+        # These tiny lists are averaged for both sides of every candidate.
+        # Avoid allocating NumPy arrays for each individual mean.
+        picked_elos.extend([t_elo] * n_open)
+        p_elo = sum(picked_elos) / len(picked_elos)
         form = float(self.b["team_form"].get(team_id, 0.5))
         macro = self.b.get("team_macro", {}).get(team_id, {})
         gd = float(macro.get("gd", 0.0))
@@ -564,12 +567,12 @@ class DraftPredictor:
             "gd": gd,
             "kd": kd,
             "ft": ft,
-            "comfort": float(np.mean(comforts)) if comforts else 0.5,
-            "exp": float(np.mean(exps)) if exps else 0.0,
-            "meta": float(np.mean(metas)) if metas else 0.5,
-            "synergy": float(np.mean(syn_vals)) if syn_vals else 0.0,
-            "counter": float(np.mean(cnt_vals)) if cnt_vals else 0.0,
-            "fearless": float(np.mean(fl)) if fl else 0.5,
+            "comfort": sum(comforts) / len(comforts) if comforts else 0.5,
+            "exp": sum(exps) / len(exps) if exps else 0.0,
+            "meta": sum(metas) / len(metas) if metas else 0.5,
+            "synergy": sum(syn_vals) / len(syn_vals) if syn_vals else 0.0,
+            "counter": sum(cnt_vals) / len(cnt_vals) if cnt_vals else 0.0,
+            "fearless": sum(fl) / len(fl) if fl else 0.5,
         }
 
     def predict(

@@ -383,6 +383,27 @@ def test_partial_draft_five_slot_padding():
     assert partial["exp"] == pytest.approx((4 * 1.45 + math.log1p(5)) / 5)
 
 
+def test_live_pool_index_and_matchup_averages(engine):
+    radar = engine.compute_pinch_radar("47351", set(), set(), set())
+    for row in radar:
+        prefix = row["player_id"] + "|"
+        records = engine.model_bundle["player_champ"]
+        expected = sum(key.startswith(prefix) and games >= 2 for key, (games, _) in records.items())
+        assert row["total_proven"] == expected
+        for pick in row["remaining_top"]:
+            assert records[prefix + pick["champion"]] == [pick["games"], pick["wins"]]
+
+    predictor = DraftPredictor({
+        **engine.model_bundle,
+        "synergy": {"A|B": [8, 8], "A|C": [4, 2], "B|C": [3, 0]},
+        "counter": {"A|X": [8, 0], "B|X": [4, 2], "C|X": [3, 3]},
+    })
+    stats = predictor._side_stats("47351", [{"champion": c} for c in "ABC"], ["X"])
+    # Only the two matchups with at least four observations enter each mean.
+    assert stats["synergy"] == pytest.approx(0.125)
+    assert stats["counter"] == pytest.approx(-0.125)
+
+
 def test_analyze_team_comp_warnings_and_balanced_score():
     all_ad = analyze_team_comp([{"champion": name} for name in ("Garen", "Darius", "Jayce", "Zed")])
     assert all_ad["ad_count"] == 4
@@ -621,6 +642,68 @@ def test_draft_evaluation_validates_teams_bounds_and_duplicate_champions(client,
     for path in ("/api/team/missing/dossier", "/api/matchup/how-to-win?our_team_id=47351&opp_team_id=missing",
                  "/api/series/missing", "/api/series/missing/audit"):
         assert client.get(path).status_code == 404
+
+
+def test_draft_roles_are_unique_per_side_and_reserve_explicit_assignments(client, engine):
+    payload = {
+        "blue_team_id": "47351",
+        "red_team_id": engine.list_teams()[1]["team_id"],
+        "blue_picks": [{"champion": "Azir", "role": "MID"}, {"champion": "Ahri", "role": "MID"}],
+        "red_picks": [{"champion": "Orianna", "role": "MID"}],
+        "step_index": 9,
+    }
+    for endpoint in ("evaluate", "ai-move"):
+        assert client.post(f"/api/draft/{endpoint}", json=payload).status_code == 422
+    del payload["blue_picks"][0]["role"]
+    result = client.post("/api/draft/evaluate", json=payload).json()
+    first, second = result["blue_picks"]
+    assert first["role"] != second["role"] == result["red_picks"][0]["role"] == "MID"
+    assert first["player_id"] != second["player_id"]
+
+
+def test_red_first_selections_and_responses_use_opportunities(client, engine):
+    for side, key, positions in (("red", "first_selections", [0]), ("blue", "responses", [1, 2])):
+        games = engine._filter_team_games("47351", season="2026", side=side)
+        picks = [[a for a in g["draft_actions"] if a["type"] == "pick"] for g in games]
+        red_first = [draft for draft in picks if draft[0]["side"] == "red"]
+        data = client.get(f"/api/team/47351/dossier?season=2026&side={side}").json()
+        tendencies = data["draft_tendencies"]
+        assert tendencies[f"{key}_n"] == len(red_first) > 0
+        top = tendencies[key][0]
+        count = sum(any(draft[i]["champion"] == top["champion"] for i in positions) for draft in red_first)
+        assert top["count"] == count
+        assert top["pct"] == round(100 * count / len(red_first), 1)
+        presence = sum(bool(g["jungler_paths"].get(side, {}).get("gank_zone")) for g in games)
+        assert data["jungle_macro"][side]["presence_n"] == presence > 0
+
+
+@pytest.mark.parametrize("step,key", [(7, "first_selections"), (8, "responses")])
+def test_ai_coach_red_first_habits_follow_pick_order(engine, monkeypatch, step, key):
+    monkeypatch.setattr(engine, "_ai_habits_cache", {})
+    monkeypatch.setattr(engine, "get_team_dossier", lambda *args, **kwargs: {
+        "draft_tendencies": {key: [{"champion": "Vi", "pct": 20.0}]},
+    })
+    monkeypatch.setattr(engine, "evaluate_draft_state", lambda **kwargs: {
+        "current_turn": get_draft_sequence("red")[step - 1],
+        "recommendations": [{"champion": "Azir", "score": 2}, {"champion": "Vi", "score": 1}],
+    })
+    move = engine.choose_ai_coach_move("47351", engine.list_teams()[1]["team_id"], 1,
+                                       [], [], [], [], [], step - 1, first_pick_side="red")
+    assert move["champion"] == "Vi"
+    assert "20.0% historical opening pick" in move["rationale"]
+
+
+def test_brief_identifies_fallback_and_measured_jungle_starts(client, engine):
+    historical = next(t["team_id"] for t in engine.list_teams()
+                      if not engine._filter_team_games(t["team_id"], season="2026"))
+    brief = client.get(f"/api/matchup/how-to-win?our_team_id={historical}&opp_team_id=47351").json()
+    assert brief["our_team"]["fallback_used"] is True
+    assert brief["opp_team"]["fallback_used"] is False
+    metrics = {row["metric"]: row for row in brief["macro_comparison"]}
+    assert sum(metrics[f"{side} win rate"]["opp_samples"] for side in ("Blue", "Red")) == brief["opp_team"]["sample"]
+    assert metrics["Game 3–5 win rate"]["our_samples"] == brief["our_fearless_splits"]["G3+"]["games"]
+    jungle = next(w["detail"] for w in brief["win_conditions"] if w["badge"] == "JUNGLE PATHING")
+    assert "n=" in jungle and "start" in jungle.lower() and "clear)" not in jungle
 
 
 def test_draft_evaluation_does_not_trust_client_roster_identity(client, engine):

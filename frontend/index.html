@@ -301,7 +301,16 @@
             </div>
             <div id="auditShiftBadges" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
           </div>
-          <canvas id="auditCanvas" width="1100" height="270"></canvas>
+          <div class="audit-axis">
+            <strong id="auditAxisTitle">Blue win chance</strong>
+            <span class="muted">Select a step or use ← → · Gold marks the biggest swing</span>
+          </div>
+          <canvas id="auditCanvas" width="1100" height="270" tabindex="0" role="slider"
+            aria-labelledby="auditAxisTitle" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"></canvas>
+          <div class="audit-selection">
+            <span id="auditReadout"></span>
+            <button type="button" id="auditForkBtn" class="btn btn-secondary btn-sm">Fork from this step ↗</button>
+          </div>
           <div id="auditCalloutBar" class="audit-callout-bar"></div>
         </div>
 
@@ -309,7 +318,7 @@
           <div class="panel-head">
             <div>
               <h3>Turn-by-Turn Draft Breakdown &amp; Counterfactual Fork</h3>
-              <span class="muted">Click <strong>Fork in War Room</strong> on any step to replay the draft from that exact moment with real Fearless lockouts</span>
+              <span class="muted">Fork before any turn to change that decision in the War Room. Earlier picks and Fearless lockouts carry over.</span>
             </div>
           </div>
           <div id="auditStepsTableWrap" class="audit-steps-table-wrap"></div>
@@ -377,7 +386,7 @@
             <div class="panel-head">
               <div>
                 <h3>Summoner's Rift Tactical Fingerprint</h3>
-                <span class="muted">Real GRID (x, y) early jungler pathing (1:30–5:30) &amp; 0–14m kill zones</span>
+                <span class="muted" id="mapSample"></span>
               </div>
               <div class="map-toggles">
                 <button class="pill active" data-mapmode="jungle-blue">Blue Jungle</button>
@@ -386,7 +395,10 @@
               </div>
             </div>
             <div class="map-body">
-              <canvas id="riftCanvas" width="520" height="520"></canvas>
+              <div class="map-plot">
+                <canvas id="riftCanvas" width="520" height="520" role="img" aria-label="Summoner's Rift" aria-describedby="mapSample mapStatsSidebar"></canvas>
+                <div id="mapLegend" class="map-legend" role="group" aria-label="Map layers"></div>
+              </div>
               <div class="map-sidebar" id="mapStatsSidebar"></div>
             </div>
           </div>
@@ -395,7 +407,7 @@
             <div class="panel-head">
               <div>
                 <h3>Draft Priority &amp; Tendency Matrix</h3>
-                <span class="muted">Bans, B1 first picks, R1/R2 responses, flex picks &amp; top duos</span>
+                <span class="muted">Openers follow pick order on either side. Each response includes two picks.</span>
               </div>
             </div>
             <div id="draftTendenciesGrid" class="tendencies-grid"></div>
