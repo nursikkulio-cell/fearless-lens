@@ -55,8 +55,9 @@
 
       <section class="sidebar-section quick-actions" aria-label="Primary actions">
         <h2 class="sidebar-heading">Primary Actions</h2>
-        <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Jump into LCS Split 3 Game 4 with 30 Fearless lockouts, Red First Pick &amp; live Pool-Pinch">⚡ C9 G4 Demo</button>
-        <button id="sparDemoBtn" class="btn btn-spar" type="button" title="Play the final 4 clutch Game 4 turns against Cloud9's GRID-trained AI Coach and earn a Coach Draft Grade vs the real LCS pro draft">⚔️ Spar G4 vs C9 AI</button>
+        <button id="sparCurrentBtn" class="btn btn-spar" type="button" title="Draft your selected Blue vs Red matchup against the AI opponent with a live 30-second clock">⚔️ Spar This Match</button>
+        <button id="liveDemoBtn" class="btn btn-demo" type="button" title="Load real LCS Split 3 Game 4 replay (LYON vs Cloud9 Kia, 30 Fearless lockouts)">▶ Pro G4 Replay (LYON vs C9)</button>
+        <button id="sparDemoBtn" class="btn btn-secondary" type="button" title="Spar the final 4 clutch turns of LCS Game 4 (LYON vs Cloud9 Kia AI)">⚔️ Spar Pro G4 vs C9 AI</button>
         <button id="lockGameBtn" class="btn btn-gold" type="button" title="Move current picks into Fearless Lockout and advance to next game">Lock Picks &rarr; Next Game</button>
         <button id="undoStepBtn" class="btn btn-ghost" type="button">Undo</button>
         <span id="liveDemoStatus" class="live-demo-status" role="status" aria-live="polite"></span>
@@ -288,12 +289,14 @@
           <div class="wall-controls">
             <div class="wall-turn-row">
               <strong id="wallTurn" aria-live="polite"></strong>
-              <button type="button" id="wallClock" class="pill" aria-pressed="false" title="Toggle the 30-second shot clock">⏱ 30s</button>
+              <button type="button" id="wallClock" class="pill" aria-pressed="false" title="Start or pause the 30-second draft shot clock">▶ Start 30s</button>
             </div>
             <div class="wall-actions">
-              <button type="button" class="pill" id="wallDemoBtn">⚡ G4 Demo</button>
-              <button type="button" class="pill" id="wallSparBtn">⚔️ Spar vs C9 AI</button>
+              <button type="button" class="pill" id="wallSparBtn" aria-pressed="false" title="Toggle AI opponent for your selected Blue vs Red matchup and start the 30s clock">⚔️ Spar vs AI</button>
+              <button type="button" class="pill" id="wallSwapBtn" title="Swap Blue and Red teams">⇄ Swap</button>
+              <button type="button" class="pill" id="wallDemoBtn" title="Load real LCS Game 4 replay: LYON vs Cloud9 Kia (30 Fearless locks)">▶ Pro G4 Replay</button>
               <button type="button" class="pill" id="wallUndoBtn">Undo</button>
+              <button type="button" class="pill" id="wallResetBtn" title="Clear current game picks and bans">Reset</button>
               <button type="button" class="pill" id="wallWarRoomBtn" aria-controls="tab-draft">War Room ↗</button>
             </div>
           </div>
@@ -301,11 +304,14 @@
           <div class="wall-win-track" aria-hidden="true"><div id="wallBlueFill"></div></div>
         </header>
         <div id="wallGrade" class="wall-grade" role="status" hidden></div>
-        <div class="wall-meta">
-          <strong id="wallProgress"></strong>
-          <span id="wallStatus" role="status"></span>
-          <span class="wall-legend"><span>Top call</span><span>Playable</span><span>Low fit</span></span>
-          <button type="button" id="wallSort" class="pill" aria-pressed="false" aria-controls="stageWallGrid" title="Toggle between fixed A–Z positions and model order within each role">Sort by model</button>
+        <div id="wallDecisionBar" class="wall-meta">
+          <div id="wallTurnExplain" class="wall-turn-explain" aria-live="polite"></div>
+          <div id="wallTopCalls" class="wall-top-calls" aria-label="Top 3 AI recommendations"></div>
+          <div class="wall-meta-right">
+            <strong id="wallProgress"></strong>
+            <span id="wallStatus" role="status"></span>
+            <button type="button" id="wallSort" class="pill" aria-pressed="false" aria-controls="stageWallGrid" title="Toggle between fixed A–Z positions and model order within each role">Sort by model</button>
+          </div>
         </div>
         <div id="stageWallGrid" aria-label="All champions by primary role"></div>
       </section>

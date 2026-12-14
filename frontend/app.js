@@ -286,6 +286,21 @@ function updateSparControls() {
     clockButton.classList.toggle("active", state.stageClockEnabled);
     clockButton.setAttribute("aria-pressed", String(state.stageClockEnabled));
   }
+  const sparring = state.sparMode !== "manual";
+  for (const sparBtn of document.querySelectorAll("#wallSparBtn, #sparCurrentBtn")) {
+    sparBtn.classList.toggle("active", sparring);
+    sparBtn.setAttribute("aria-pressed", String(sparring));
+  }
+  const wallSparBtn = document.getElementById("wallSparBtn");
+  if (wallSparBtn) {
+    const oppName = teamById(state.sparMode === "coach-red" ? state.blueTeamId : state.redTeamId)?.name || "AI";
+    wallSparBtn.textContent = sparring ? `⚔️ vs ${oppName} AI: ON` : "⚔️ Spar vs AI";
+  }
+  const sparCurrentBtn = document.getElementById("sparCurrentBtn");
+  if (sparCurrentBtn) {
+    const oppName = teamById(state.sparMode === "coach-red" ? state.blueTeamId : state.redTeamId)?.name || "AI";
+    sparCurrentBtn.textContent = sparring ? `⚔️ Sparring vs ${oppName} AI (Stop)` : "⚔️ Spar This Match";
+  }
 }
 
 function renderAiCoachLog() {
@@ -623,6 +638,7 @@ async function loadSavedScenario(id) {
   document.getElementById("blueTeamSelect").value = state.blueTeamId;
   document.getElementById("redTeamSelect").value = state.redTeamId;
   updateFirstPickControls();
+  updateSparControls();
   document.getElementById("scenarioNameInput").value = scenario.name;
   document.getElementById("scenarioNotesInput").value = scenario.notes;
   setPlaybookStatus(`Loaded “${scenario.name}”.`);
@@ -820,9 +836,19 @@ function updateStageClockBadge(remaining) {
   const badge = document.getElementById("stageClockBadge");
   const clock = document.getElementById("wallClock");
   const running = remaining !== null;
+  const turn = state.lastEval?.current_turn;
+  const aiThinking = Boolean(turn && !state.lastEval?.is_complete && isAiTurn(turn.side) && !aiTurnPaused);
   badge.textContent = running ? `⏱ ${remaining}s` : "";
   badge.className = `stage-clock-badge${running ? " active" : ""}`;
-  clock.textContent = badge.textContent || "⏱ 30s";
+  if (running) {
+    clock.textContent = `⏱ ${remaining}s · Pause`;
+  } else if (aiThinking) {
+    clock.textContent = "🤖 AI Turn…";
+  } else if (state.stageClockEnabled) {
+    clock.textContent = "⏱ 30s · Pause";
+  } else {
+    clock.textContent = "▶ Start 30s";
+  }
   for (const el of [badge, clock]) {
     el.classList.toggle("critical", running && remaining <= 5);
     el.classList.toggle("warning", running && remaining > 5 && remaining <= 10);
@@ -1231,6 +1257,7 @@ function renderDraftUI(ev) {
   document.getElementById("pinchBlueTitle").textContent = `${blueTeam?.name || "Blue"} Pool Health`;
   document.getElementById("pinchRedTitle").textContent = `${redTeam?.name || "Red"} Pool Health`;
   updateFirstPickControls();
+  updateSparControls();
 
   const pred = ev.prediction;
   document.getElementById("wbBlueElo").textContent = `Elo ${pred.blue_elo}`;
@@ -1562,8 +1589,8 @@ function championStatus(name) {
 function draftTier(rk) {
   if (!rk) return "";
   const ban = rk.action === "ban";
-  if (rk.rank <= 5 || (ban ? rk.pinch_alert : rk.delta_pp >= 1.5)) return "tier-top";
-  if (!rk.off_role && (ban ? rk.threat >= 20 : rk.delta_pp >= 0)) return "tier-good";
+  if (rk.rank <= 3 || (ban && rk.pinch_alert && rk.rank <= 5)) return "tier-top";
+  if (!rk.off_role && (ban ? rk.threat >= 25 : rk.delta_pp >= 0)) return "tier-good";
   return "tier-low";
 }
 
@@ -1587,6 +1614,11 @@ function wallPortrait(name, priority) {
 
 function wallTeamHtml(ev, side, name) {
   const turn = ev.current_turn;
+  const teamId = side === "blue" ? state.blueTeamId : state.redTeamId;
+  const otherTeamId = side === "blue" ? state.redTeamId : state.blueTeamId;
+  const options = (state.bootstrap?.teams || [])
+    .map((t) => `<option value="${escapeHtml(t.team_id)}"${t.team_id === teamId ? " selected" : ""}${t.team_id === otherTeamId ? " disabled" : ""}>${escapeHtml(t.name)}</option>`)
+    .join("");
   const slots = (action) => {
     const moves = state.history.filter((item) => item.side === side && item.action === action);
     return Array.from({ length: 5 }, (_, i) => {
@@ -1598,8 +1630,11 @@ function wallTeamHtml(ev, side, name) {
       </span>`;
     }).join("");
   };
-  return `<div class="wall-team-title"><strong>${escapeHtml(name)}</strong>
-      <b>${safePercent(ev.prediction[`${side}_win_pct`]).toFixed(1)}%</b></div>
+  const sideTag = side === "blue" ? "BLUE" : "RED";
+  return `<div class="wall-team-title">
+      <select class="wall-team-select" data-wall-side="${side}" aria-label="${sideTag} team">${options}</select>
+      <span class="wall-win-readout"><b>${safePercent(ev.prediction[`${side}_win_pct`]).toFixed(1)}%</b><small>win</small></span>
+    </div>
     <div class="wall-lineup"><div class="wall-picks" aria-label="Picks">${slots("pick")}</div>
       <div class="wall-bans" aria-label="Bans">${slots("ban")}</div></div>`;
 }
@@ -1625,12 +1660,48 @@ function renderStageWall(ev) {
   sort.setAttribute("aria-pressed", String(state.wallSortByModel));
   sort.textContent = state.wallSortByModel ? "Restore A–Z" : "Sort by model";
   sort.disabled = ev.is_complete;
-  document.getElementById("wallProgress").textContent = `Game ${ev.game_number} · ${ev.step_index}/20`;
+  document.getElementById("wallProgress").textContent = `G${ev.game_number} · ${ev.step_index}/20`;
   const statuses = new Map(state.bootstrap.champions.map(({ name }) => [name, championStatus(name)]));
   const remaining = [...statuses.values()].filter((status) => !status.mark).length;
-  document.getElementById("wallStatus").textContent = waiting ? `${names[turn.side]} AI Coach is thinking…`
-    : turn && isAiTurn(turn.side) ? "AI paused · Choose a move manually"
-    : `${remaining} ${ev.is_complete ? "unused" : "available"} · ${ev.fearless_locked_count} locked · ${state.history.length} used`;
+  document.getElementById("wallStatus").textContent = waiting ? `${names[turn.side]} AI choosing…`
+    : `${remaining} left · ${ev.fearless_locked_count} locked`;
+
+  // Plain-English Decision Action Strip + Top 3 Clickable Calls
+  const explainEl = document.getElementById("wallTurnExplain");
+  const callsEl = document.getElementById("wallTopCalls");
+  if (ev.is_complete || !turn) {
+    explainEl.innerHTML = `<strong>Draft complete!</strong> Review your grade above or click <strong>Lock Picks → Next Game</strong>.`;
+    callsEl.innerHTML = "";
+  } else if (waiting) {
+    explainEl.innerHTML = `<strong>🤖 ${escapeHtml(names[turn.side])} AI is deciding…</strong> Wait a moment for your turn.`;
+    callsEl.innerHTML = "";
+  } else {
+    const acting = names[turn.side];
+    const enemy = names[turn.side === "blue" ? "red" : "blue"];
+    const basePct = safePercent(ev.prediction[`${turn.side}_win_pct`]);
+    if (ban) {
+      explainEl.innerHTML = `<strong>${escapeHtml(acting)} BANS</strong> an enemy hero (blocks ${escapeHtml(enemy)}) · Best bans:`;
+    } else {
+      explainEl.innerHTML = `<strong>${escapeHtml(acting)} PICKS</strong> (now ${basePct.toFixed(1)}% win · <em>+</em> helps, <em>−</em> hurts) · Best picks:`;
+    }
+    const top3 = (ev.recommendations || []).slice(0, 3);
+    callsEl.innerHTML = top3.map((r, idx) => {
+      const rankNum = idx + 1;
+      let detail = "";
+      if (ban) {
+        detail = r.pinch_alert ? "🔥 Pinch" : (r.games > 0 ? `${r.record}` : "Meta");
+      } else {
+        const d = Number(r.delta_pp);
+        const sign = d >= 0 ? "+" : "";
+        detail = `${sign}${d.toFixed(1)}% → ${Number(r.win_pct_if_picked).toFixed(1)}%`;
+      }
+      return `<button type="button" class="wall-call-chip ${ban ? (r.pinch_alert ? "pinch" : "ban") : "pick"}" data-call-champ="${escapeHtml(r.champion)}" data-call-role="${escapeHtml(r.target_role || "")}" title="${escapeHtml(r.reason || "")}">
+        <span class="wall-call-rank">#${rankNum}</span>
+        <strong>${escapeHtml(r.champion)}</strong>
+        <span class="wall-call-detail">${escapeHtml(detail)}</span>
+      </button>`;
+    }).join("");
+  }
 
   const grid = document.getElementById("stageWallGrid");
   const focused = grid.querySelector(".wall-tile:focus-visible")?.dataset.champ;
@@ -1649,11 +1720,15 @@ function renderStageWall(ev) {
       const rk = ranks[name];
       const tier = status.mark ? "tier-dead" : draftTier(rk);
       const blocked = Boolean(status.mark || ev.is_complete || waiting);
+      const rankPin = !status.mark && rk && rk.rank <= 3
+        ? `<span class="wall-rank-pin">#${rk.rank}</span>`
+        : "";
+      const showPill = !status.mark && rk && (tier === "tier-top" || rk.rank <= 12);
       const badge = status.mark ? `<span class="wall-mark">${escapeHtml(status.mark)}</span>`
-        : tier === "tier-low" ? "" : microScorePill(rk);
+        : showPill ? microScorePill(rk) : "";
       return `<button type="button" class="wall-tile ${tier}" data-champ="${escapeHtml(name)}"
           aria-label="${escapeHtml(name)} · ${escapeHtml(status.label)}" aria-disabled="${blocked}">
-          <span class="wall-face"><span class="wall-art">${wallPortrait(name, tier === "tier-top" ? "high" : "auto")}</span>${badge}</span>
+          <span class="wall-face"><span class="wall-art">${wallPortrait(name, tier === "tier-top" ? "high" : "auto")}</span>${rankPin}${badge}</span>
           <span class="wall-name">${escapeHtml(name)}</span>
         </button>`;
     }).join("");
@@ -1681,7 +1756,7 @@ function positionChampHover() {
   const rect = inspectedTile.getBoundingClientRect();
   const w = card.offsetWidth, h = card.offsetHeight;
   const limitX = document.documentElement.clientWidth - w - 8;
-  const limitY = window.innerHeight - h - 8;
+  const limitY = window.innerHeight - h - 76;
   let x = rect.right + 10, y = rect.top + (rect.height - h) / 2;
   if (x > limitX) x = rect.left - w - 10;
   if (x < 8) {
@@ -1711,9 +1786,20 @@ function showChampHover(tile) {
       rationale = `Leaves ${rk.player_name} with ${left} proven pick${left === 1 ? "" : "s"}.`;
     }
   }
-  const model = !rk ? (ev.is_complete ? "Draft complete" : "Outside the available pool")
-    : rk.action === "ban" ? `#${rk.rank} BAN · Threat ${rk.threat}${rk.pinch_alert ? " · 🔥 FEARLESS PINCH" : ""}`
-      : `#${rk.rank} PICK · ${pickDelta(rk)} Win Chance`;
+  const turnSide = ev.current_turn?.side || "blue";
+  const actingTeam = teamById(turnSide === "blue" ? state.blueTeamId : state.redTeamId)?.name || (turnSide === "blue" ? "Blue" : "Red");
+  const oppTeam = teamById(turnSide === "blue" ? state.redTeamId : state.blueTeamId)?.name || (turnSide === "blue" ? "Red" : "Blue");
+  const currentPct = safePercent(ev.prediction[`${turnSide}_win_pct`]);
+  let model = ev.is_complete ? "Draft complete" : "Outside the available pool";
+  if (rk) {
+    if (rk.action === "ban") {
+      model = `#${rk.rank} BAN vs ${oppTeam} · Threat ${rk.threat}/99${rk.pinch_alert ? " · 🔥 FEARLESS PINCH" : ""}`;
+    } else {
+      const nextPct = Math.max(0, Math.min(100, currentPct + Number(rk.delta_pp)));
+      const verb = Number(rk.delta_pp) >= 0 ? "Boosts" : "Drops";
+      model = `#${rk.rank} PICK · ${verb} ${actingTeam}: ${currentPct.toFixed(1)}% → ${nextPct.toFixed(1)}% (${pickDelta(rk)})`;
+    }
+  }
   const record = player?.player_games
     ? `${player.player_record} · ${player.player_wr}% WR · n=${player.player_games}` : "No prior pro games on roster";
   const card = document.getElementById("champHoverCard");
@@ -2941,6 +3027,7 @@ async function forkAuditAtStep(targetStep, d = state.auditData, gameIndex = stat
       }
     : null;
   updateFirstPickControls();
+  updateSparControls();
   resetDraftRenderBaseline();
 
   // Keep a demo in the draft view that launched it.
@@ -2963,8 +3050,8 @@ async function loadC9Demo({ sparVsAi = false } = {}) {
   const previousDraftRequest = ++draftEvalRequest;
   const status = document.getElementById("liveDemoStatus");
   const activeBtn = sparVsAi ? sparBtn : demoBtn;
-  const defaultDemoLabel = "⚡ C9 G4 Demo";
-  const defaultSparLabel = "⚔️ Spar G4 vs C9 AI";
+  const defaultDemoLabel = "▶ Pro G4 Replay (LYON vs C9)";
+  const defaultSparLabel = "⚔️ Spar Pro G4 vs C9 AI";
   demoBtn.disabled = true;
   sparBtn.disabled = true;
   activeBtn.textContent = sparVsAi ? "Starting AI Spar…" : "Loading Demo…";
@@ -3122,10 +3209,55 @@ async function init() {
   document.getElementById("openStageWallBtn").addEventListener("click", () => activateTab("stagewall"));
   document.getElementById("wallWarRoomBtn").addEventListener("click", () => activateTab("draft"));
   for (const [wall, original] of Object.entries({
-    wallDemoBtn: "liveDemoBtn", wallSparBtn: "sparDemoBtn", wallUndoBtn: "undoStepBtn", wallClock: "stageClockToggle",
+    wallDemoBtn: "liveDemoBtn", wallUndoBtn: "undoStepBtn", wallResetBtn: "resetDraftBtn", wallSwapBtn: "swapTeamsBtn", wallClock: "stageClockToggle",
   })) {
     document.getElementById(wall).addEventListener("click", () => document.getElementById(original).click());
   }
+  const toggleCurrentMatchSpar = () => {
+    cancelDraftAutomation();
+    aiTurnPaused = false;
+    const enabling = state.sparMode === "manual";
+    state.sparMode = enabling ? "coach-blue" : "manual";
+    if (enabling) state.stageClockEnabled = true;
+    else state.stageClockEnabled = false;
+    updateSparControls();
+    if (state.lastEval) renderDraftUI(state.lastEval);
+    else void evaluateAndRenderDraft();
+  };
+  document.getElementById("wallSparBtn").addEventListener("click", toggleCurrentMatchSpar);
+  document.getElementById("sparCurrentBtn").addEventListener("click", toggleCurrentMatchSpar);
+
+  // Synchronized team pickers inside Stage Wall header
+  for (const wallSideId of ["wallBlue", "wallRed"]) {
+    document.getElementById(wallSideId).addEventListener("change", (event) => {
+      const sel = event.target.closest(".wall-team-select");
+      if (!sel) return;
+      const target = document.getElementById(sel.dataset.wallSide === "blue" ? "blueTeamSelect" : "redTeamSelect");
+      target.value = sel.value;
+      target.dispatchEvent(new Event("change"));
+    });
+  }
+
+  // Top-3 clickable calls on Stage Wall + live portrait spotlight on hover
+  const wallTopCalls = document.getElementById("wallTopCalls");
+  wallTopCalls.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-call-champ]");
+    if (!btn) return;
+    applyDraftAction(btn.dataset.callChamp, btn.dataset.callRole || "");
+  });
+  const setSpotlight = (champ) => {
+    document.querySelectorAll("#stageWallGrid .wall-tile.spotlight").forEach((el) => el.classList.remove("spotlight"));
+    if (!champ) return;
+    const tile = document.querySelector(`#stageWallGrid .wall-tile[data-champ="${CSS.escape(champ)}"]`);
+    if (tile) tile.classList.add("spotlight");
+  };
+  wallTopCalls.addEventListener("pointerover", (event) => {
+    const btn = event.target.closest("[data-call-champ]");
+    setSpotlight(btn?.dataset.callChamp || "");
+  });
+  wallTopCalls.addEventListener("pointerout", (event) => {
+    if (!wallTopCalls.contains(event.relatedTarget)) setSpotlight("");
+  });
   document.getElementById("wallGrade").addEventListener("click", (event) => {
     if (event.target.closest("button")) document.getElementById("lockGameBtn").click();
   });
@@ -3207,6 +3339,7 @@ async function init() {
       if (state.history.length) state.history = [];
       state.firstPickSide = nextSide;
       updateFirstPickControls();
+  updateSparControls();
       await evaluateAndRenderDraft();
     });
   });
@@ -3264,6 +3397,7 @@ async function init() {
     state.history = [];
     resetDraftRenderBaseline();
     updateFirstPickControls();
+  updateSparControls();
     await evaluateAndRenderDraft();
   });
   document.getElementById("clearLockoutsBtn").addEventListener("click", async () => {
