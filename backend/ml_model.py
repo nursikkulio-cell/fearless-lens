@@ -10,6 +10,7 @@ import collections
 import json
 import math
 import pathlib
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -495,6 +496,7 @@ class DraftPredictor:
         self.b = bundle
         self.mean = np.array(bundle["scaler_mean"], dtype=float)
         self.scale = np.array(bundle["scaler_scale"], dtype=float)
+        self.scale[self.scale == 0] = 1.0
         self.coef = np.array(bundle["coef"], dtype=float)
         self.intercept = float(bundle["intercept"])
         self.idx = {name: i for i, name in enumerate(bundle["feature_names"])}
@@ -531,7 +533,7 @@ class DraftPredictor:
                 gn, gw = self.b["player_champ"].get(f"{pid}|{c}", [0, 0])
                 comforts.append(_bayes_rate(gw, gn, 0.5, 5.0))
                 exps.append(math.log1p(gn))
-                top4 = set(self.b["player_top4"].get(pid, []))
+                top4 = self.b["player_top4"].get(pid, ())
                 fl.append(1.0 if c in top4 else (0.5 if not top4 else 0.0))
             cn, cw = self.b["champ_stats"].get(c, [0, 0])
             metas.append(_bayes_rate(cw, cn, 0.5, 12.0))
@@ -551,15 +553,6 @@ class DraftPredictor:
                 if sn >= 4:
                     syn_vals.append(_bayes_rate(sw, sn, 0.5, 8.0) - 0.5)
 
-        cnt_vals = []
-        for ca in own_champs:
-            for cb in opp_champs:
-                if ca == cb:
-                    continue
-                kn, kw = self.b["counter"].get(f"{ca}|{cb}", [0, 0])
-                if kn >= 4:
-                    cnt_vals.append(_bayes_rate(kw, kn, 0.5, 8.0) - 0.5)
-
         return {
             "team_elo": t_elo,
             "player_elo": p_elo,
@@ -571,22 +564,22 @@ class DraftPredictor:
             "exp": sum(exps) / len(exps) if exps else 0.0,
             "meta": sum(metas) / len(metas) if metas else 0.5,
             "synergy": sum(syn_vals) / len(syn_vals) if syn_vals else 0.0,
-            "counter": sum(cnt_vals) / len(cnt_vals) if cnt_vals else 0.0,
+            "counter": self._counter_mean(own_champs, opp_champs),
             "fearless": sum(fl) / len(fl) if fl else 0.5,
         }
 
-    def predict(
-        self,
-        blue_team_id: str,
-        red_team_id: str,
-        blue_picks: list[dict[str, str]],
-        red_picks: list[dict[str, str]],
-    ) -> dict[str, Any]:
-        b_champs = [p["champion"] for p in blue_picks if p.get("champion")]
-        r_champs = [p["champion"] for p in red_picks if p.get("champion")]
-        bm = self._side_stats(blue_team_id, blue_picks, r_champs)
-        rm = self._side_stats(red_team_id, red_picks, b_champs)
+    def _counter_mean(self, own_champs: list[str], opp_champs: list[str]) -> float:
+        cnt_vals = []
+        for ca in own_champs:
+            for cb in opp_champs:
+                if ca == cb:
+                    continue
+                kn, kw = self.b["counter"].get(f"{ca}|{cb}", (0, 0))
+                if kn >= 4:
+                    cnt_vals.append(_bayes_rate(kw, kn, 0.5, 8.0) - 0.5)
+        return sum(cnt_vals) / len(cnt_vals) if cnt_vals else 0.0
 
+    def _score(self, bm: dict[str, float], rm: dict[str, float]) -> tuple[float, np.ndarray]:
         raw = np.array(
             [
                 (bm["team_elo"] - rm["team_elo"]) / 100.0,
@@ -604,10 +597,49 @@ class DraftPredictor:
             ],
             dtype=float,
         )
-        z = (raw - self.mean) / np.where(self.scale == 0, 1.0, self.scale)
+        z = (raw - self.mean) / self.scale
         contribs = z * self.coef
         logit = self.intercept + float(np.sum(contribs))
         blue_prob = 1.0 / (1.0 + math.exp(-max(-10.0, min(10.0, logit))))
+        return blue_prob, contribs
+
+    def pick_simulator(
+        self,
+        blue_team_id: str,
+        red_team_id: str,
+        blue_picks: list[dict[str, str]],
+        red_picks: list[dict[str, str]],
+        side: str,
+    ) -> Callable[[dict[str, str]], float]:
+        """Score one turn's alternative picks without generating a breakdown for each."""
+        blue = side == "blue"
+        team, opponent = (blue_team_id, red_team_id) if blue else (red_team_id, blue_team_id)
+        ours, theirs = (blue_picks, red_picks) if blue else (red_picks, blue_picks)
+        own_champs = [p["champion"] for p in ours]
+        opp_champs = [p["champion"] for p in theirs]
+        # Only the counter matchups change for the team that isn't picking.
+        fixed = self._side_stats(opponent, theirs, [])
+
+        def simulate(pick: dict[str, str]) -> float:
+            own = self._side_stats(team, ours + [pick], opp_champs)
+            other = {**fixed, "counter": self._counter_mean(opp_champs, own_champs + [pick["champion"]])}
+            prob, _ = self._score(own, other) if blue else self._score(other, own)
+            return round(prob if blue else 1.0 - prob, 4)
+
+        return simulate
+
+    def predict(
+        self,
+        blue_team_id: str,
+        red_team_id: str,
+        blue_picks: list[dict[str, str]],
+        red_picks: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        b_champs = [p["champion"] for p in blue_picks if p.get("champion")]
+        r_champs = [p["champion"] for p in red_picks if p.get("champion")]
+        bm = self._side_stats(blue_team_id, blue_picks, r_champs)
+        rm = self._side_stats(red_team_id, red_picks, b_champs)
+        blue_prob, contribs = self._score(bm, rm)
 
         # Convert log-odds group contributions into approximate percentage point deltas
         # around 50% (dp/dlogit ≈ 0.25 at p=0.5, scaled smoothly by p*(1-p))

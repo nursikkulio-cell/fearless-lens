@@ -995,3 +995,55 @@ def test_draft_evaluate_candidate_rankings_ban_and_pick(client, engine):
     assert pick_ranks[top_pick_rec]["rank"] == 1
     assert pick_ranks[top_pick_rec]["action"] == "pick"
     assert isinstance(pick_ranks[top_pick_rec]["delta_pp"], (int, float))
+
+
+@pytest.mark.parametrize("step,action,target", [
+    (0, "ban", "blue"), (1, "ban", "red"),
+    (6, "pick", "red"), (7, "pick", "blue"),
+])
+def test_rankings_include_scored_roster_evidence(client, engine, step, action, target):
+    teams = {"blue": "47351", "red": engine.list_teams()[1]["team_id"]}
+    response = client.post("/api/draft/evaluate", json={
+        "blue_team_id": teams["blue"], "red_team_id": teams["red"],
+        "first_pick_side": "red", "step_index": step, "fearless_locked": ["Vi"],
+    })
+    assert response.status_code == 200
+    data = response.json()
+    ranks = data["candidate_rankings"]
+    assert set(ranks) == engine.champions - {"Vi"}
+    roster = engine.team_rosters[teams[target]]
+    locked = data["unavailable_evidence"]["Vi"]
+    assert "rank" not in locked
+    assert locked["player_name"] == roster[engine.champ_roles["Vi"][0]]["player_name"]
+    coverage = set()
+    for champion, rank in ranks.items():
+        assert rank["action"] == action
+        player = roster[rank["role"]]
+        key = f"{player['player_id']}|{champion}"
+        games, wins = engine.model_bundle["player_champ"].get(key, (0, 0))
+        coverage.add(bool(games))
+        assert rank["player_name"] == player["player_name"]
+        assert rank["player_games"] == games
+        assert rank["player_record"] == (f"{wins}W-{games - wins}L" if games else "")
+        assert rank["player_wr"] == (round(100 * wins / games, 1) if games else None)
+    assert coverage == {True, False}
+
+
+@pytest.mark.parametrize("side", ["blue", "red"])
+def test_pick_simulation_matches_full_prediction(engine, side):
+    blue_id, red_id = "47351", engine.list_teams()[1]["team_id"]
+
+    def pick(team, role, champion):
+        return {"champion": champion, "player_id": engine.team_rosters[team][role]["player_id"]}
+
+    blue = [pick(blue_id, "TOP", "Gnar"), pick(blue_id, "JGL", "Vi"), pick(blue_id, "MID", "Ahri")]
+    red = [pick(red_id, "TOP", "Jax"), pick(red_id, "JGL", "Sejuani"), pick(red_id, "MID", "Azir")]
+    model = engine.predictor
+    simulate = model.pick_simulator(blue_id, red_id, blue, red, side)
+    for champion in engine.champions - {p["champion"] for p in blue + red}:
+        candidate = pick(blue_id if side == "blue" else red_id, "BOT", champion)
+        expected = model.predict(
+            blue_id, red_id, blue + [candidate] if side == "blue" else blue,
+            red + [candidate] if side == "red" else red,
+        )
+        assert simulate(candidate) == expected[f"{side}_win_prob"]

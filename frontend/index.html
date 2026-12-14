@@ -169,7 +169,10 @@
               <div id="aiCoachLog" class="ai-coach-log" aria-label="Live AI Coach Log"></div>
             </div>
             <div class="champ-picker-panel">
-              <div id="turnActionBanner" class="turn-action-banner" aria-live="polite"></div>
+              <div class="picker-head">
+                <div id="turnActionBanner" class="turn-action-banner" aria-live="polite"></div>
+                <button type="button" class="btn btn-ghost btn-sm" id="openStageWallBtn" aria-controls="tab-stagewall">All-156 Stage Wall ↗</button>
+              </div>
               <div class="picker-controls">
                 <input id="champSearchInput" type="text" placeholder="Search champions…" aria-label="Search champions" />
                 <div class="role-filters" id="champRoleFilters">
@@ -279,7 +282,35 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 2: POST-SERIES DRAFT AUDIT & REPLAY ==================== -->
+      <section id="tab-stagewall" class="tab-panel" role="tabpanel" aria-labelledby="stageWallTab" tabindex="0">
+        <header class="wall-command">
+          <div id="wallBlue" class="wall-team" aria-label="Blue side"></div>
+          <div class="wall-controls">
+            <div class="wall-turn-row">
+              <strong id="wallTurn" aria-live="polite"></strong>
+              <button type="button" id="wallClock" class="pill" aria-pressed="false" title="Toggle the 30-second shot clock">⏱ 30s</button>
+            </div>
+            <div class="wall-actions">
+              <button type="button" class="pill" id="wallDemoBtn">⚡ G4 Demo</button>
+              <button type="button" class="pill" id="wallSparBtn">⚔️ Spar vs C9 AI</button>
+              <button type="button" class="pill" id="wallUndoBtn">Undo</button>
+              <button type="button" class="pill" id="wallWarRoomBtn" aria-controls="tab-draft">War Room ↗</button>
+            </div>
+          </div>
+          <div id="wallRed" class="wall-team" aria-label="Red side"></div>
+          <div class="wall-win-track" aria-hidden="true"><div id="wallBlueFill"></div></div>
+        </header>
+        <div id="wallGrade" class="wall-grade" role="status" hidden></div>
+        <div class="wall-meta">
+          <strong id="wallProgress"></strong>
+          <span id="wallStatus" role="status"></span>
+          <span class="wall-legend"><span>Top call</span><span>Playable</span><span>Low fit</span></span>
+          <button type="button" id="wallSort" class="pill" aria-pressed="false" aria-controls="stageWallGrid" title="Toggle between fixed A–Z positions and model order within each role">Sort by model</button>
+        </div>
+        <div id="stageWallGrid" aria-label="All champions by primary role"></div>
+      </section>
+
+      <!-- ==================== POST-SERIES DRAFT AUDIT & REPLAY ==================== -->
       <section id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="auditTab" tabindex="0">
         <div class="toolbar-card">
           <div class="toolbar-left">
@@ -459,11 +490,14 @@
 
   <nav class="nav-tabs" role="tablist" aria-label="FearlessLens sections">
     <button id="draftTab" class="nav-tab active" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="true" tabindex="0">Fearless War Room</button>
+    <button id="stageWallTab" class="nav-tab" data-tab="stagewall" role="tab" aria-controls="tab-stagewall" aria-selected="false" tabindex="-1">Stage Wall (156)</button>
     <button id="auditTab" class="nav-tab" data-tab="audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Draft Audit &amp; Replay</button>
     <button id="scoutingTab" class="nav-tab" data-tab="scouting" role="tab" aria-controls="tab-scouting" aria-selected="false" tabindex="-1">Macro Scouting &amp; Map</button>
     <button id="briefTab" class="nav-tab" data-tab="brief" role="tab" aria-controls="tab-brief" aria-selected="false" tabindex="-1">How to Win Brief</button>
     <button id="methodologyTab" class="nav-tab" data-tab="methodology" role="tab" aria-controls="tab-methodology" aria-selected="false" tabindex="-1">ML &amp; Data</button>
   </nav>
+
+  <div id="champHoverCard" role="tooltip" hidden></div>
 
   <dialog id="championProfileDialog" class="profile-dialog" aria-labelledby="championProfileTitle">
     <div class="profile-header">

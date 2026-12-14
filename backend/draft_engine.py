@@ -1389,6 +1389,15 @@ class ScoutingEngine:
             else:
                 # PICK recommendation: evaluate counterfactual ML win probability + comfort + flex!
                 base_prob = pred["blue_win_prob"] if act_side == "blue" else pred["red_win_prob"]
+                if hasattr(self.predictor, "pick_simulator"):
+                    simulate_pick = self.predictor.pick_simulator(blue_team_id, red_team_id, b_picks, r_picks, act_side)
+                else:
+                    # Keep supporting predictors that implement only predict().
+                    def simulate_pick(pick: dict[str, str]) -> float:
+                        blue = b_picks + [pick] if act_side == "blue" else b_picks
+                        red = r_picks + [pick] if act_side == "red" else r_picks
+                        return self.predictor.predict(blue_team_id, red_team_id, blue, red)[f"{act_side}_win_prob"]
+
                 scored = []
                 for role in our_open_roles:
                     pinfo = our_roster.get(role, {})
@@ -1406,13 +1415,7 @@ class ScoutingEngine:
                         if ch in all_unavail:
                             continue
                         new_pick = {"role": role, "champion": ch, "player_id": pid, "player_name": pname}
-                        if act_side == "blue":
-                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks + [new_pick], r_picks)
-                            sim_prob = sim["blue_win_prob"]
-                        else:
-                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks, r_picks + [new_pick])
-                            sim_prob = sim["red_win_prob"]
-
+                        sim_prob = simulate_pick(new_pick)
                         delta_pp = round((sim_prob - base_prob) * 100.0, 2)
                         gn, gw = self.model_bundle["player_champ"].get(f"{pid}|{ch}", [0, 0]) if pid else [0, 0]
                         cn, cw = self.champ_global[ch]
@@ -1522,12 +1525,7 @@ class ScoutingEngine:
                         pid = pinfo.get("player_id", "")
                         pname = pinfo.get("player_name", eval_role)
                         new_pick = {"role": eval_role, "champion": ch, "player_id": pid, "player_name": pname}
-                        if act_side == "blue":
-                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks + [new_pick], r_picks)
-                            sim_prob = sim["blue_win_prob"]
-                        else:
-                            sim = self.predictor.predict(blue_team_id, red_team_id, b_picks, r_picks + [new_pick])
-                            sim_prob = sim["red_win_prob"]
+                        sim_prob = simulate_pick(new_pick)
                         delta_pp = round((sim_prob - base_prob) * 100.0, 2)
                         gn, _ = self.model_bundle["player_champ"].get(f"{pid}|{ch}", [0, 0]) if pid else [0, 0]
                         composite = (delta_pp * 10.0) + (min(gn, 10) * 1.4) - (18.0 if off_role else 0.0)
@@ -1553,6 +1551,26 @@ class ScoutingEngine:
                         "off_role": entry["off_role"],
                     }
 
+        # Bind evidence to the same role that was scored, including fallback
+        # candidates outside the six recommendations. Bans target the other team.
+        unavailable_evidence = {}
+        if current_turn:
+            roster = opp_roster if act_type == "ban" else our_roster
+            # Locked and used portraits are inspectable but must never be ranked.
+            unavailable_evidence = {
+                ch: {"role": self.champ_roles[ch][0]} for ch in all_unavail if ch in self.champ_roles
+            }
+            for pool in (candidate_rankings, unavailable_evidence):
+                for ch, entry in pool.items():
+                    player = roster.get(entry["role"], {})
+                    gn, gw = self.player_pools.get(player.get("player_id"), {}).get(ch, (0, 0))
+                    entry.update(
+                        player_name=player.get("player_name", entry["role"]),
+                        player_games=int(gn),
+                        player_record=f"{gw}W-{gn - gw}L" if gn else "",
+                        player_wr=_pct(gw, gn) if gn else None,
+                    )
+
         return {
             "game_number": game_number,
             "step_index": step_index,
@@ -1570,6 +1588,7 @@ class ScoutingEngine:
             },
             "recommendations": recommendations,
             "candidate_rankings": candidate_rankings,
+            "unavailable_evidence": unavailable_evidence,
         }
 
     def choose_ai_coach_move(
