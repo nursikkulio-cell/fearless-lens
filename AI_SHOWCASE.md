@@ -234,6 +234,19 @@ Drawing directly from Dota 2's iconic single-screen Captain's Mode draft stage, 
 
 ---
 
+### Case Study #16: Minimalist Concentric Bullseye "Coach Dial" Watch Face — Single-Screen All-156 Draft Radar (`49/49 pytest`, `0` overlaps)
+
+Stepping back with a BI-analyst lens (*"people drown in 30-panel dashboards; a watch should read like a watch"*), we asked: **what if the landing screen gave a coach every single champion in League of Legends on one calm, zero-scroll radial watch face—where your eye hits the `#1` decision in under 2 seconds?** Inspired by concentric radial infographics, we designed and shipped **Coach Dial** as the default landing screen (frontend-only, preserving 100% of all 5 secondary analytical tabs, the 5-Role Grid toggle, and all 157 existing DOM IDs):
+- **6-Ring Exact Radial Packing (`1 + 8 + 18 + 29 + 42 + 58 = 156` champions, `0` overlaps):** Every circular portrait is placed with tangent-projected collision relaxation so zero click targets ever overlap at `1440×900` (`676 px` dial), `1280×720` (`564 px`), or `900×800` (`445 px`) with `0` horizontal/vertical scroll.
+- **Instant Crimson BAN vs Emerald PICK Polarity + 360° Watch-Bezel Shot Clock:** The entire concentric halo shifts automatically between **Crimson (`BAN` — center `#1 Rakan · BAN 99`, outer rim greyed with `G1`/`G2`/`G3`/`×`)** and **Emerald (`PICK` — center `#1 Bard · +1.5%`, plain-English `31.8% → 33.3% (+1.5%)` Quick Calls)**, framed by a live 360° SVG countdown bezel sweeping clockwise during 30-second stage turns.
+- **Live Browser QA Caught a Subtle Timer Carry-Over Edge Case:** Testing `⚔️ Spar vs AI` → `▶ Pro G4 Replay` live in the browser caught that an active Spar shot clock carried over into manual replay inspection (`⏱ 8s · Pause` instead of resetting to idle `▶ Start 30s`). Fixing `forkAuditAtStep()`, `loadSelectedReplay()`, and reset handlers ensured clean timer isolation across every workflow (`49/49 pytest` green, `0` console errors, `0` failed HTTP requests).
+
+![FearlessLens Coach Dial (Crimson BAN) — 6 concentric rings, 360° golden countdown bezel, #1 Rakan bullseye & 30 greyed outer-ring Fearless locks](docs/images/coach_dial_ban.png)
+
+![FearlessLens Coach Dial (Emerald PICK) — #1 Bard (+1.5%) center bullseye, plain-English Win% projections & 47 outer-ring unavailable champions](docs/images/coach_dial_pick.png)
+
+---
+
 ## Key Takeaways: Why JetBrains Air + Junie Worked So Well
 
 | Bottleneck | How PyCharm + Air + Junie Solved It |

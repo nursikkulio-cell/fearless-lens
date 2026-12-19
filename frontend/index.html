@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23141c2e' stroke='%2381b9ff' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2359efc0' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23ff657b'/%3E%3C/svg%3E"/>
   <title>FearlessLens — LoL Macro Scouting & Fearless Draft War Room</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,7 +12,7 @@
 </head>
 <body>
   <div id="ambientBackdrop" class="ambient-backdrop has-splash" style="--ambient-splash: url('https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_0.jpg')" aria-hidden="true" inert></div>
-  <div class="app-shell">
+  <div class="app-shell stagewall-active">
     <aside class="app-sidebar" aria-label="Fearless draft controls">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
@@ -95,7 +96,7 @@
 
     <div class="app-stage">
       <header class="stage-header">
-        <h1 class="stage-title" id="activeSectionTitle">Fearless War Room</h1>
+        <h1 class="stage-title" id="activeSectionTitle">Coach Dial</h1>
         <div class="stage-status-badges">
           <button type="button" id="modelAccBadge" class="stage-status-chip stage-status-btn" title="Open ML &amp; Data validation (zero-leakage walk-forward Brier score &amp; ROC-AUC)">Model Verified: —</button>
           <span id="fearlessLockedBadge" class="badge-live">0 Fearless Locked</span>
@@ -104,8 +105,8 @@
 
       <!-- Main Content Views -->
       <main class="main-content">
-      <!-- ==================== TAB 1: FEARLESS DRAFT WAR ROOM ==================== -->
-      <section id="tab-draft" class="tab-panel active" role="tabpanel" aria-labelledby="draftTab" tabindex="0">
+      <!-- ==================== FEARLESS DRAFT WAR ROOM ==================== -->
+      <section id="tab-draft" class="tab-panel" role="tabpanel" aria-labelledby="draftTab" tabindex="0">
         <!-- Live Calibrated ML Win Probability Bar -->
         <div class="winbar-card">
           <div class="winbar-header">
@@ -172,7 +173,7 @@
             <div class="champ-picker-panel">
               <div class="picker-head">
                 <div id="turnActionBanner" class="turn-action-banner" aria-live="polite"></div>
-                <button type="button" class="btn btn-ghost btn-sm" id="openStageWallBtn" aria-controls="tab-stagewall">All-156 Stage Wall ↗</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="openStageWallBtn" aria-controls="tab-stagewall">Coach Dial ↗</button>
               </div>
               <div class="picker-controls">
                 <input id="champSearchInput" type="text" placeholder="Search champions…" aria-label="Search champions" />
@@ -283,37 +284,69 @@
         </div>
       </section>
 
-      <section id="tab-stagewall" class="tab-panel" role="tabpanel" aria-labelledby="stageWallTab" tabindex="0">
+      <section id="tab-stagewall" class="tab-panel active" role="tabpanel" aria-labelledby="stageWallTab" tabindex="0" data-view="dial" data-mode="ban">
         <header class="wall-command">
+          <div class="wall-turn-row">
+            <strong id="wallTurn" aria-live="polite">Preparing draft…</strong>
+            <button type="button" id="wallClock" class="pill" aria-pressed="false" title="Start or pause the 30-second shot clock">▶ Start 30s</button>
+          </div>
+          <div class="wall-switch" id="dialRoles" role="group" aria-label="Filter by primary role"></div>
+          <button type="button" id="wallSort" class="pill" aria-pressed="false" aria-controls="stageWallGrid" hidden>Sort by model</button>
+          <div class="wall-actions">
+            <button type="button" class="pill" id="wallSparBtn" aria-pressed="false" title="Coach Blue against the selected Red team with the 30s clock">⚔️ Spar vs AI</button>
+            <button type="button" class="pill" id="wallDemoBtn" title="Load LYON vs Cloud9 Kia with 30 Fearless locks">▶ Pro G4 Replay</button>
+            <button type="button" class="pill" id="wallUndoBtn">Undo</button>
+            <button type="button" class="pill" id="wallResetBtn" title="Clear current game picks and bans">Reset</button>
+          </div>
+          <div class="wall-switch" id="wallViews" role="group" aria-label="Draft layout">
+            <button type="button" data-view="dial" aria-pressed="true" aria-controls="dialStage">◎ Bullseye Dial</button>
+            <button type="button" data-view="grid" aria-pressed="false" aria-controls="stageWallGrid">▦ 5-Role Grid</button>
+          </div>
+        </header>
+        <div class="wall-body">
           <div id="wallBlue" class="wall-team" aria-label="Blue side"></div>
-          <div class="wall-controls">
-            <div class="wall-turn-row">
-              <strong id="wallTurn" aria-live="polite"></strong>
-              <button type="button" id="wallClock" class="pill" aria-pressed="false" title="Start or pause the 30-second draft shot clock">▶ Start 30s</button>
-            </div>
-            <div class="wall-actions">
-              <button type="button" class="pill" id="wallSparBtn" aria-pressed="false" title="Toggle AI opponent for your selected Blue vs Red matchup and start the 30s clock">⚔️ Spar vs AI</button>
+          <div id="wallRed" class="wall-team" aria-label="Red side"></div>
+          <div id="wallDecisionBar" class="wall-meta">
+            <div class="wall-meta-line"><strong id="wallProgress"></strong><span id="wallStatus" role="status"></span></div>
+            <div id="wallTurnExplain" aria-live="polite"></div>
+            <div class="wall-links">
               <button type="button" class="pill" id="wallSwapBtn" title="Swap Blue and Red teams">⇄ Swap</button>
-              <button type="button" class="pill" id="wallDemoBtn" title="Load real LCS Game 4 replay: LYON vs Cloud9 Kia (30 Fearless locks)">▶ Pro G4 Replay</button>
-              <button type="button" class="pill" id="wallUndoBtn">Undo</button>
-              <button type="button" class="pill" id="wallResetBtn" title="Clear current game picks and bans">Reset</button>
               <button type="button" class="pill" id="wallWarRoomBtn" aria-controls="tab-draft">War Room ↗</button>
             </div>
           </div>
-          <div id="wallRed" class="wall-team" aria-label="Red side"></div>
-          <div class="wall-win-track" aria-hidden="true"><div id="wallBlueFill"></div></div>
-        </header>
-        <div id="wallGrade" class="wall-grade" role="status" hidden></div>
-        <div id="wallDecisionBar" class="wall-meta">
-          <div id="wallTurnExplain" class="wall-turn-explain" aria-live="polite"></div>
-          <div id="wallTopCalls" class="wall-top-calls" aria-label="Top 3 AI recommendations"></div>
-          <div class="wall-meta-right">
-            <strong id="wallProgress"></strong>
-            <span id="wallStatus" role="status"></span>
-            <button type="button" id="wallSort" class="pill" aria-pressed="false" aria-controls="stageWallGrid" title="Toggle between fixed A–Z positions and model order within each role">Sort by model</button>
+          <div class="wall-quick">
+            <h3>Quick calls</h3>
+            <div id="wallTopCalls" aria-label="Top 3 model calls"></div>
           </div>
+          <div class="wall-center">
+            <div id="wallGrade" class="wall-grade" role="status" hidden></div>
+            <div id="dialStage">
+              <div id="coachDial" aria-label="Champions ordered from best model call at the center">
+                <svg class="dial-face" viewBox="0 0 1000 1000" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="dialLight" cx="40%" cy="23%" r="80%">
+                      <stop stop-color="white" stop-opacity=".12"/>
+                      <stop offset=".63" stop-color="white" stop-opacity="0"/>
+                      <stop offset="1" stop-color="#030712" stop-opacity=".34"/>
+                    </radialGradient>
+                  </defs>
+                  <g id="dialRings"></g>
+                  <circle cx="500" cy="500" r="484" fill="url(#dialLight)"/>
+                  <g class="dial-bezel" fill="none" transform="rotate(-90 500 500)">
+                    <circle cx="500" cy="500" r="493" stroke="#0a0e19" stroke-width="13"/>
+                    <circle cx="500" cy="500" r="493" stroke="#8692a6" stroke-width="5" stroke-opacity=".45"/>
+                    <circle id="dialArc" cx="500" cy="500" r="493" pathLength="30" stroke-width="7" stroke-dasharray="30" stroke-dashoffset="0"/>
+                    <circle cx="500" cy="500" r="484" pathLength="60" stroke="#fff" stroke-opacity=".68" stroke-width="8" stroke-dasharray=".05 .95"/>
+                  </g>
+                </svg>
+                <div id="dialNodes"></div>
+              </div>
+              <div class="dial-legend"><span>Center · Best call</span><span>Outer · Low fit</span><span>Grey · Locked or used</span></div>
+            </div>
+          </div>
+          <div id="stageWallGrid" aria-label="All champions by primary role" hidden></div>
         </div>
-        <div id="stageWallGrid" aria-label="All champions by primary role"></div>
+        <div class="wall-win-track" aria-hidden="true"><div id="wallBlueFill"></div></div>
       </section>
 
       <!-- ==================== POST-SERIES DRAFT AUDIT & REPLAY ==================== -->
@@ -495,8 +528,8 @@
   </div>
 
   <nav class="nav-tabs" role="tablist" aria-label="FearlessLens sections">
-    <button id="draftTab" class="nav-tab active" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="true" tabindex="0">Fearless War Room</button>
-    <button id="stageWallTab" class="nav-tab" data-tab="stagewall" role="tab" aria-controls="tab-stagewall" aria-selected="false" tabindex="-1">Stage Wall (156)</button>
+    <button id="stageWallTab" class="nav-tab active" data-tab="stagewall" role="tab" aria-controls="tab-stagewall" aria-selected="true" tabindex="0">Coach Dial</button>
+    <button id="draftTab" class="nav-tab" data-tab="draft" role="tab" aria-controls="tab-draft" aria-selected="false" tabindex="-1">Fearless War Room</button>
     <button id="auditTab" class="nav-tab" data-tab="audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Draft Audit &amp; Replay</button>
     <button id="scoutingTab" class="nav-tab" data-tab="scouting" role="tab" aria-controls="tab-scouting" aria-selected="false" tabindex="-1">Macro Scouting &amp; Map</button>
     <button id="briefTab" class="nav-tab" data-tab="brief" role="tab" aria-controls="tab-brief" aria-selected="false" tabindex="-1">How to Win Brief</button>

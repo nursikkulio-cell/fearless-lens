@@ -1920,231 +1920,290 @@ body {
 .inspect-player { margin: 8px 0 2px; padding-top: 7px; border-top: 1px solid var(--border); }
 .inspect-player span { font-size: 11px; }
 
-/* Full-width draft stage */
+/* Shared draft stage and its two layouts */
 .app-shell.stagewall-active { grid-template-columns: minmax(0, 1fr); }
-.stagewall-active :is(.app-sidebar, .stage-header) { display: none; }
-.stagewall-active .app-stage { padding: 15px 16px; }
+.stagewall-active :is(.app-sidebar, .stage-header), #tab-stagewall [hidden] { display: none; }
+.stagewall-active .app-stage { padding: 12px 16px; }
 #tab-stagewall {
-  --turn: var(--green);
-  --call: #58f0b8;
+  --dial-size: min(676px, 100dvh - 156px, 100vw - 480px);
+  --turn: #48dfae;
+  --call: #59efc0;
+  --wing-width: clamp(210px, 19vw, 268px);
+  --wing-pad: clamp(10px, 1.1vw, 17px);
+  --stage-gap: 12px;
+  --legend-height: 26px;
   font-variant-numeric: tabular-nums;
 }
-#tab-stagewall[data-mode="ban"] { --turn: #ff5d76; --call: #ff596f; }
-#tab-stagewall[data-mode="blue"] { --turn: var(--blue); }
-#tab-stagewall[data-mode="red"] { --turn: var(--red); }
-.wall-command {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(375px, 34%) minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px 0;
-  background: linear-gradient(100deg, var(--blue-dim), #10132166 38%, #10132166 62%, var(--red-dim));
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  box-shadow: var(--rim);
-  overflow: hidden;
-}
-.wall-team, .wall-controls { display: grid; min-width: 0; gap: 7px; }
-#wallBlue { --side: #79bdff; }
-#wallRed { --side: #ff839e; }
-.wall-team-title, .wall-lineup, .wall-picks, .wall-bans,
-.wall-turn-row, .wall-actions, .wall-meta, .wall-legend, .wall-grade:not([hidden]) {
+#tab-stagewall[data-mode="blue"] { --turn: #58aeff; }
+#tab-stagewall[data-mode="red"] { --turn: #fa5677; }
+#tab-stagewall[data-mode="ban"] { --turn: #ff526f; --call: #ff657b; }
+.wall-command, .wall-turn-row, .wall-actions, .wall-switch, .wall-links, .wall-estimate,
+.wall-team-title, .wall-picks, .wall-bans, .wall-meta-line, .wall-grade, .wall-grade-actions, .dial-legend {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
-.wall-team-title { font: 600 18px/1.1 var(--font-display); min-width: 0; gap: 8px; }
-.wall-team-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.wall-team-select {
-  max-width: 175px;
-  min-width: 90px;
-  padding: 4px 8px;
+.wall-command {
+  min-height: 52px;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: #0c101e70;
+  border: 1px solid var(--border);
+  box-shadow: var(--rim);
+  border-radius: 16px;
+  margin-bottom: var(--stage-gap);
+}
+.wall-turn-row { min-width: 0; }
+#wallTurn {
+  padding: 7px 12px;
+  font: 700 clamp(13px, 1.12vw, 17px)/20px var(--font-display);
+  border-radius: 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--turn) 85%, white);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--turn) 55%, #111422), color-mix(in srgb, var(--turn) 26%, #111422));
+  box-shadow: var(--rim), 0 0 18px color-mix(in srgb, var(--turn) 24%, transparent);
+}
+#tab-stagewall .pill, .wall-switch button {
+  padding: 7px 10px;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 14, 24, 0.58);
-  color: #fff;
-  font: 700 14px/1.2 var(--font-display);
+  color: #dfe7f5;
+  font: 600 12px/16px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wall-switch { background: #0003; padding: 3px; border: 1px solid var(--border); border-radius: 12px; gap: 1px; }
+.wall-switch button { border: none; background: none; color: #aab4c8; padding: 6px 9px; }
+.wall-switch button[aria-pressed="true"] { background: #ffffff26; box-shadow: var(--rim); color: white; }
+#dialRoles button { font: 700 11px/16px var(--font-body); }
+#tab-stagewall .pill:hover:not(:disabled), .wall-switch button:hover { background-color: #ffffff21; color: white; }
+#tab-stagewall button:disabled { opacity: .55; cursor: default; }
+#tab-stagewall #wallClock { min-width: 112px; font-variant-numeric: tabular-nums; }
+#tab-stagewall :is(#wallClock, #wallSparBtn).active { color: #76ffd1; background: var(--green-dim); border-color: var(--green-line); }
+#tab-stagewall #wallClock.warning { color: var(--gold); border-color: var(--gold-line); }
+#tab-stagewall #wallClock.critical { color: #ffabb7; background: var(--red-dim); border-color: var(--red); }
+#tab-stagewall #wallDemoBtn { color: #ffda96; background-color: var(--gold-dim); border-color: var(--gold-line); }
+#tab-stagewall #wallSparBtn:not(.active) { color: #a9d8ff; background-color: var(--blue-dim); border-color: var(--blue-line); }
+
+.wall-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--dial-size) minmax(0, 1fr);
+  grid-template-rows: 55% 1fr;
+  grid-template-areas: "blue center red" "meta center quick";
+  height: calc(var(--dial-size) + var(--legend-height));
+  gap: 14px;
+  justify-items: center;
+}
+.wall-center { grid-area: center; width: 100%; align-self: center; }
+#wallBlue { grid-area: blue; --side: #79bdff; }
+#wallRed { grid-area: red; --side: #ff859e; }
+.wall-meta { grid-area: meta; }
+.wall-quick { grid-area: quick; }
+.wall-team, .wall-meta, .wall-quick {
+  width: min(100%, var(--wing-width));
+  padding: var(--wing-pad);
+  min-width: 0;
+  background: linear-gradient(145deg, #ffffff08, #0002), #1014227a;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--rim), 0 12px 30px #03071126;
+  align-self: start;
+}
+.wall-team {
+  align-self: end;
+  background: linear-gradient(158deg, color-mix(in srgb, var(--side) 15%, transparent), transparent 74%), #1014229c;
+  border-color: color-mix(in srgb, var(--side) 28%, transparent);
+}
+.wall-caption, .wall-quick h3 {
+  color: #aab6cc;
+  font: 700 10px/14px var(--font-body);
+  text-transform: uppercase;
+  letter-spacing: .13em;
+}
+.wall-team-title { flex-direction: column; align-items: stretch; gap: 7px; }
+.wall-team-title .wall-caption { color: var(--side); }
+.wall-team-title .wall-caption::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px;
+  border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor;
+}
+.wall-team-select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: #0b101c8c;
+  color: white;
+  font: 600 17px/1.2 var(--font-display);
   cursor: pointer;
   text-overflow: ellipsis;
 }
-.wall-team-select:hover, .wall-team-select:focus { border-color: var(--side); }
-.wall-win-readout { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; }
-.wall-win-readout b { color: var(--side); font-size: 23px; }
-.wall-win-readout small { font: 600 9.5px var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.wall-team-title b { color: var(--side); font-size: 23px; }
-#wallRed :is(.wall-team-title, .wall-lineup) { flex-direction: row-reverse; }
-.wall-picks, .wall-bans { gap: 4px; }
-.wall-slot {
+.wall-team-select option { background: #161b2b; }
+.wall-team-select:is(:hover, :focus) { border-color: var(--side); }
+.wall-estimate { justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.wall-win-readout { color: #c0cbda; font: 700 10px var(--font-body); white-space: nowrap; }
+.wall-win-readout b { font: 700 clamp(26px, 2.6vw, 38px)/1 var(--font-display); color: var(--side); letter-spacing: -.035em; }
+.wall-balance { display: flex; align-items: center; gap: 5px; color: #b6c0d4; font-size: 10px; line-height: 1.25; text-align: right; }
+.wall-lineup { display: grid; gap: 12px; margin-top: 13px; }
+.wall-picks, .wall-bans { gap: 5px; flex-wrap: wrap; }
+.wall-picks .wall-caption { width: 100%; }
+.wall-bans { justify-content: space-between; }
+.wall-bans .wall-caption { margin-right: auto; }
+.wall-slot, .wall-call-art, .dial-art {
   position: relative;
   display: grid;
   place-items: center;
-  width: clamp(25px, 2.65vw, 39px);
   aspect-ratio: 1;
-  border-radius: 8px;
   overflow: hidden;
-  background: #070b164d;
-  border: 1px solid var(--border-strong);
-  color: var(--muted);
-  font: 600 10px var(--font-mono);
+  border-radius: 50%;
+  background: #0a0d19a6;
+  color: #9ba9c1;
+  font: 600 11px var(--font-mono);
 }
-.wall-slot img, .wall-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.wall-bans .wall-slot { width: clamp(17px, 1.65vw, 25px); border-radius: 5px; font-size: 8px; }
-.wall-bans img { filter: grayscale(.65) brightness(.72); }
+.wall-slot { flex: 1; border: 1px solid var(--border-strong); border-radius: 10px; }
+.wall-slot img, .wall-art img, .wall-call-art img, .dial-art img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.wall-bans .wall-slot { flex: none; width: 13%; border-radius: 50%; font-size: 8px; }
+.wall-bans img { filter: grayscale(.75) brightness(.7); }
 .wall-bans .wall-slot:has(img)::after {
-  position: absolute;
-  content: "";
-  width: 140%;
-  height: 2px;
-  background: #ff748b;
-  transform: rotate(-45deg);
+  content: "×"; position: absolute; color: #ff637c; font: 800 19px/1 var(--font-body); text-shadow: 0 1px 3px #000;
 }
-.wall-slot.active-slot {
-  border-color: var(--gold);
-  color: #ffe3a5;
-  background: var(--gold-dim);
-  box-shadow: 0 0 10px var(--gold-line);
-}
-.wall-turn-row, .wall-actions { justify-content: center; gap: 6px; }
-#wallTurn, #wallClock {
-  padding: 6px 12px;
-  border-radius: 12px;
-  font: 700 clamp(15px, 1.28vw, 19px)/22px var(--font-display);
-  white-space: nowrap;
-}
-#wallTurn {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--turn) 75%, white);
-  background: color-mix(in srgb, var(--turn) 32%, #101626);
-  box-shadow: var(--rim), 0 0 20px color-mix(in srgb, var(--turn) 22%, transparent);
-}
-#wallClock { font-family: var(--font-mono); color: #cad2e1; min-width: 86px; }
-#wallClock.active { color: #73ffd2; background: var(--green-dim); border-color: var(--green-line); }
-#wallClock.warning { color: var(--gold); border-color: var(--gold-line); }
-#wallClock.critical { color: #ffabb7; background: var(--red-dim); border-color: #ff667c; }
-.wall-actions .pill, #wallSort {
-  padding: 5px 9px;
-  font-size: 11px;
-  color: #dce3f4;
-  white-space: nowrap;
-  border-radius: 99px;
-}
-#wallDemoBtn { color: #ffdc8e; background: var(--gold-dim); border-color: var(--gold-line); }
-#wallSparBtn { color: #acd6ff; background: var(--blue-dim); border-color: var(--blue-line); }
-#wallSparBtn.active { color: #73ffd2; background: var(--green-dim); border-color: var(--green-line); box-shadow: 0 0 12px rgba(78, 240, 181, 0.25); }
-#sparCurrentBtn.active { background: linear-gradient(115deg, rgba(46, 213, 152, 0.30), rgba(56, 140, 245, 0.28)); border-color: rgba(78, 240, 181, 0.55); color: #eafff6; }
-#wallClock { font-family: var(--font-mono); color: #dce6f7; min-width: 108px; }
-#wallClock:not(.active) { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.22); }
-#tab-stagewall .pill:disabled { opacity: .5; cursor: default; }
-#tab-stagewall .pill:hover:not(:disabled) { background: #ffffff20; color: white; }
-.wall-win-track { grid-column: 1 / -1; height: 4px; margin-inline: -14px; background: var(--red); }
-#wallBlueFill { height: 100%; background: var(--blue); box-shadow: 1px 0 0 white; }
-.wall-grade:not([hidden]) {
-  margin-top: 6px;
-  padding: 5px 10px;
-  gap: 15px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  background: linear-gradient(100deg, var(--gold-dim), var(--surface));
-  border: 1px solid var(--gold-line);
-  border-radius: 12px;
-}
-.wall-grade button { margin-left: auto; }
-.wall-grade b { margin-left: 4px; }
-.wall-grade .pos { color: var(--green); }
-.wall-grade .neg { color: #ff95aa; }
-.wall-medal {
-  display: grid;
-  place-items: center;
-  width: 29px;
-  height: 29px;
-  color: #1a1922;
-  border-radius: 50%;
-  background: var(--gold);
-  font: 800 19px var(--font-display);
-}
-.wall-medal.high { background: var(--green); }
-.wall-medal.low { background: #ff98ac; }
-.wall-meta {
-  min-height: 42px;
-  padding: 6px 8px;
-  margin: 6px 0;
-  gap: 8px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(12, 16, 28, 0.52);
-  color: #c5cde0;
-  font-size: 11.5px;
-  flex-wrap: wrap;
-}
-.wall-meta strong { color: #fff; }
-.wall-turn-explain { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-.wall-turn-explain em { font-style: normal; font-weight: 700; color: #79f3cb; }
-.wall-top-calls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wall-slot.active-slot { border-color: var(--gold); color: #ffe3a5; background: var(--gold-dim); box-shadow: 0 0 12px var(--gold-line); }
+.wall-win-track { height: 3px; margin-top: 6px; border-radius: 3px; overflow: hidden; background: var(--red); }
+#wallBlueFill { height: 100%; background: var(--blue); box-shadow: 1px 0 0 white; transition: width 240ms ease; }
+.wall-meta-line, .wall-links { justify-content: space-between; }
+.wall-meta-line { color: #b9c4d6; font-size: 11px; flex-wrap: wrap; }
+#wallProgress { color: white; font: 600 12px var(--font-mono); }
+#wallTurnExplain { margin: 14px 0 18px; font: 600 clamp(17px, 1.4vw, 21px)/1.22 var(--font-display); text-wrap: balance; }
+.wall-links .pill { flex: 1; }
+#wallTopCalls { display: grid; gap: 6px; margin-top: 9px; }
 .wall-call-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font: 600 11px var(--font-display);
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  text-align: left; color: white; padding: 7px;
+  background: #ffffff08; border: 1px solid var(--border); border-radius: 11px;
   cursor: pointer;
-  transition: transform 0.12s, background 0.12s, border-color 0.12s;
-  white-space: nowrap;
 }
-.wall-call-chip:hover { transform: translateY(-1px); background: rgba(255, 255, 255, 0.16); }
-.wall-call-chip.pick { border-color: rgba(78, 240, 181, 0.50); background: rgba(46, 213, 152, 0.16); }
-.wall-call-chip.pick:hover { border-color: #6dffcc; background: rgba(46, 213, 152, 0.28); }
-.wall-call-chip.ban { border-color: rgba(255, 102, 124, 0.55); background: rgba(232, 68, 92, 0.18); }
-.wall-call-chip.ban:hover { border-color: #ff8ea0; background: rgba(232, 68, 92, 0.30); }
-.wall-call-chip.pinch { border-color: var(--gold); background: var(--gold-dim); color: #fff5d6; }
-.wall-call-rank {
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
-  font: 700 9.5px var(--font-mono);
-  color: var(--gold);
+.wall-call-chip:first-child { background: color-mix(in srgb, var(--call) 13%, transparent); border-color: color-mix(in srgb, var(--call) 44%, transparent); }
+.wall-call-chip:is(:hover, :focus-visible) { border-color: var(--call); background: #ffffff14; }
+.wall-call-rank { color: var(--call); font: 700 12px var(--font-mono); }
+.wall-call-art { flex: none; width: 32px; }
+.wall-call-chip strong { font: 600 14px/1.15 var(--font-display); }
+.wall-call-detail { display: block; margin-top: 2px; font: 500 10px/1.3 var(--font-body); color: #ced9eb; }
+[data-mode="complete"] .wall-quick { display: none; }
+.wall-grade {
+  flex-wrap: wrap; justify-content: center; gap: 6px 12px; font-size: 12px;
+  padding: 8px; margin-bottom: 8px; border-radius: 15px;
+  background: linear-gradient(100deg, var(--green-dim), var(--surface)); border: 1px solid var(--green-line);
 }
-.wall-call-detail { font: 600 10px var(--font-mono); color: #cfe2ff; }
-.wall-call-chip.pick .wall-call-detail { color: #79f3cb; }
-.wall-call-chip.ban .wall-call-detail { color: #ffb3c0; }
-.wall-meta-right { margin-left: auto; display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 11px; }
-.wall-rank-pin {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  z-index: 2;
-  padding: 1px 4px;
-  border-radius: 5px;
-  background: linear-gradient(135deg, #ffd875, #f5a642);
-  color: #1a1206;
-  font: 800 9px/1.1 var(--font-mono);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
-  pointer-events: none;
-}
-.wall-tile.spotlight .wall-face {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-  transform: scale(1.09);
-  box-shadow: 0 0 0 3px var(--gold), 0 0 18px var(--gold);
-  z-index: 5;
-}
-.wall-legend { margin-left: auto; gap: 15px; font-size: 11px; }
-.wall-legend span::before {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 8px;
+.wall-medal { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: #111825; background: var(--gold); font: 800 21px var(--font-display); }
+.wall-medal.high { background: var(--green); box-shadow: 0 0 18px var(--green-line); }
+.wall-medal.low, .wall-grade .neg { color: #ff9aae; }
+.wall-medal.low { background: var(--red-dim); }
+.wall-grade .pos { color: #74f7cf; }
+.wall-grade-actions { justify-content: center; flex-wrap: wrap; }
+
+/* Concentric watch face */
+#coachDial {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
   border-radius: 50%;
-  background: #bec9dd;
-  margin-right: 6px;
+  margin: auto;
+  container-type: inline-size;
+  isolation: isolate;
+  background: #101521;
+  box-shadow: 0 12px 40px #02040c75, 0 0 45px color-mix(in srgb, var(--call) 11%, transparent);
 }
-.wall-legend span:first-child::before { background: var(--call); box-shadow: 0 0 8px var(--call); }
-.wall-legend span:last-child::before { opacity: .36; }
-#tab-stagewall[data-mode="complete"] .wall-legend { visibility: hidden; }
+.dial-face, #dialNodes { position: absolute; inset: 0; width: 100%; height: 100%; }
+#dialNodes[aria-busy="true"] { opacity: .72; }
+#dialRings circle { stroke: #ffffff2b; stroke-width: 1.5; }
+.band-0 { fill: #00b884; }
+.band-1 { fill: #128a77; }
+.band-2 { fill: #156377; }
+.band-3 { fill: #254a70; }
+.band-4 { fill: #233247; }
+.band-5 { fill: #1b202b; }
+[data-mode="ban"] .band-0 { fill: #ec2348; }
+[data-mode="ban"] .band-1 { fill: #bc324d; }
+[data-mode="ban"] .band-2 { fill: #994454; }
+[data-mode="ban"] .band-3 { fill: #653845; }
+[data-mode="ban"] .band-4 { fill: #402d3b; }
+#coachDial.filtered #dialRings circle:first-child { fill: #262c3a; }
+#dialArc { stroke: #b7c3d4; opacity: .55; }
+#dialArc.running { stroke: #55fbc1; opacity: 1; filter: drop-shadow(0 0 5px currentColor); color: #32f9af; transition: stroke-dashoffset 250ms linear; }
+#dialArc.warning { stroke: var(--gold); color: var(--gold); }
+#dialArc.critical { stroke: #ff385b; color: #ff385b; animation: bezelPulse 650ms ease-in-out infinite alternate; }
+@keyframes bezelPulse { to { opacity: .56; } }
+.dial-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  aspect-ratio: 1;
+  padding: 0; border: 0; background: #0e1320; color: white;
+  border-radius: 50%;
+  cursor: pointer;
+}
+/* Zoom the portrait while keeping the button's hit box fixed. */
+.dial-disc {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: #0e1320; box-shadow: 0 .38cqw .6cqw #0007;
+  transition: transform 180ms ease, filter 180ms ease;
+}
+.dial-node[aria-disabled="true"] { cursor: help; }
+#dialNodes[aria-busy="true"] .dial-node { cursor: progress; }
+.dial-art { width: 100%; background: #111926; font-size: 1.6cqw; }
+.dial-disc::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px #d3dcee55; }
+.dial-node[data-ring="0"] .dial-disc { box-shadow: 0 0 0 .48cqw #ffe3a6, 0 0 2.8cqw #fff6, 0 .8cqw 1.5cqw #160c1af2; }
+.dial-node[data-ring="1"] .dial-disc::after { box-shadow: inset 0 0 0 .28cqw #fff9; }
+.dial-node[data-ring="4"] .dial-art { filter: brightness(.8) saturate(.85); }
+.dial-node[data-ring="5"] .dial-art { filter: brightness(.66) saturate(.75); }
+.dial-node.tier-dead .dial-art { filter: grayscale(100%) opacity(.26); }
+.dial-node.tier-dead .dial-disc::after { box-shadow: inset 0 0 0 1px #9aa3b12e; }
+.dial-best, .dial-rank, .dial-mark { position: absolute; line-height: 1; pointer-events: none; }
+.dial-best {
+  inset: 0;
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  padding-bottom: 1.2cqw;
+  border-radius: 50%;
+  background: linear-gradient(transparent 33%, #050713aa 57%, #030611 97%);
+  text-shadow: 0 1px 4px #000;
+  font: 600 1.94cqw/1.08 var(--font-display);
+}
+.dial-best b { max-width: 95%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dial-best strong { color: #ffe3a4; font-size: 2.16cqw; }
+.dial-rank, .dial-mark {
+  padding: .32cqw .48cqw; border-radius: 8px;
+  color: #edf1f8; background: #080b16e8;
+  font: 700 1.42cqw/1 var(--font-mono);
+  left: 50%; transform: translateX(-50%); bottom: .1cqw;
+}
+[data-ring="1"] .dial-rank { color: #ffecbb; font-size: 1.72cqw; border: 1px solid #ffda8e80; }
+.dial-mark { bottom: 50%; transform: translate(-50%, 50%); font-size: 1.6cqw; }
+.dial-node:is(:hover, [aria-describedby], .spotlight) { z-index: 20; }
+.dial-node:is(:hover, [aria-describedby], .spotlight) .dial-disc {
+  transform: scale(1.22); outline: 2px solid white; box-shadow: 0 0 14px var(--gold);
+}
+.dial-node:not(.tier-dead):is(:hover, [aria-describedby], .spotlight) .dial-art { filter: none; }
+.dial-legend { height: var(--legend-height); justify-content: center; gap: 18px; color: #bac4d6; font-size: 11px; }
+.dial-legend span::before {
+  content: ""; display: inline-block; width: 7px; height: 7px;
+  border-radius: 50%; margin-right: 5px; background: #8191ab;
+}
+.dial-legend span:first-child::before { background: var(--call); box-shadow: 0 0 8px var(--call); }
+.dial-legend span:last-child::before { background: #565b68; }
+[data-mode="complete"] .dial-legend { display: none; }
+[data-mode="complete"] #dialRings { filter: saturate(.25); }
+[data-mode="complete"] .dial-node[data-ring="0"] .dial-disc { box-shadow: 0 0 0 2px #ffffff42; }
+[data-mode="complete"] #coachDial { width: calc(100% - 105px); }
+.wall-rank-pin {
+  position: absolute; top: 1px; left: 1px; z-index: 2; padding: 1px 4px; border-radius: 5px;
+  background: linear-gradient(135deg, #ffd875, #f5a642); color: #1a1206; font: 800 9px/1.1 var(--font-mono);
+  box-shadow: 0 1px 6px #000a; pointer-events: none;
+}
+.wall-tile.spotlight .wall-face { outline: 2px solid white; outline-offset: 2px; transform: scale(1.09); box-shadow: 0 0 0 3px var(--gold), 0 0 18px var(--gold); z-index: 5; }
 #stageWallGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .wall-role {
   min-width: 0;
@@ -2223,48 +2282,124 @@ body {
 .tier-top .tile-score-pill.threat, .tier-top .tile-score-pill.neg { color: #ff9cad; }
 .wall-tile:is(:hover, :focus-visible) .wall-face { outline: 2px solid white; outline-offset: 1px; z-index: 3; }
 .tier-low:is(:hover, :focus-visible) .wall-art { filter: none; }
+/* In grid mode, fold the wings into two slim rows above the lanes. */
+#stageWallGrid { grid-area: grid; width: 100%; }
+[data-view="grid"] .wall-body {
+  height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
+  grid-template-areas: "blue red" "meta quick" "grid grid"; gap: 8px;
+}
+[data-view="grid"][data-mode="complete"] .wall-body { grid-template-areas: "blue red" "center center" "grid grid"; }
+[data-view="grid"]:not([data-mode="complete"]) .wall-center, [data-view="grid"][data-mode="complete"] .wall-meta { display: none; }
+[data-view="grid"] :is(.wall-team, .wall-meta, .wall-quick) { display: flex; align-items: center; gap: 8px; width: 100%; border-radius: 12px; padding: 6px 9px; }
+[data-view="grid"] .wall-team { justify-content: space-between; }
+[data-view="grid"] .wall-team-title { flex: 1; min-width: 0; }
+[data-view="grid"] .wall-team-select { font-size: 13px; padding: 4px; }
+[data-view="grid"] :is(.wall-caption, .wall-balance, .wall-quick h3, .wall-call-art) { display: none; }
+[data-view="grid"] .wall-estimate { padding: 0; border: none; }
+[data-view="grid"] .wall-win-readout b { font-size: 19px; }
+[data-view="grid"] .wall-lineup { display: flex; margin: 0; }
+[data-view="grid"] :is(.wall-picks, .wall-bans) { flex-wrap: nowrap; gap: 4px; }
+[data-view="grid"] .wall-slot { flex: none; width: min(2.6vw, 36px); border-radius: 6px; }
+[data-view="grid"] .wall-bans .wall-slot { width: min(1.6vw, 23px); border-radius: 50%; }
+[data-view="grid"] #wallTopCalls { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; width: 100%; }
+[data-view="grid"] .wall-quick { padding: 0; background: none; border: none; }
+[data-view="grid"] .wall-call-chip { padding: 4px 6px; gap: 5px; }
+[data-view="grid"] .wall-call-chip strong { font-size: 12px; }
+[data-view="grid"] .wall-call-detail { font-size: 10px; margin: 0; }
+[data-view="grid"] .wall-meta { justify-content: space-between; }
+[data-view="grid"] #wallTurnExplain { margin: 0; font-size: 12px; }
+[data-view="grid"] .wall-grade { margin-bottom: 0; }
 @media screen and (min-width: 1025px) {
   body:has(.stagewall-active) { display: flow-root; }
-  .app-shell.stagewall-active { margin: 15px auto 78px; }
-  /* The largest lane has 38 champions. Reserve room for eight rows, grade and dock. */
-  .wall-face { max-width: max(30px, calc((100dvh - 524px) / 8)); }
+  .app-shell.stagewall-active { margin: 14px auto 0; }
+  .wall-face { max-width: max(30px, calc((100dvh - 535px) / 8)); }
 }
-@media screen and (min-width: 1025px) and (max-height: 840px) {
-  .app-shell.stagewall-active { margin-block: 9px 70px; }
-  .stagewall-active .app-stage { padding-block: 10px; }
-  .wall-meta { min-height: 36px; }
+@media screen and (min-width: 1025px) and (max-height: 860px) {
+  .app-shell.stagewall-active { margin-top: 6px; }
+  .stagewall-active .app-stage { padding-block: 5px; }
+  #tab-stagewall { --stage-gap: 6px; --legend-height: 18px; }
+  .wall-command { min-height: 44px; padding-block: 3px; }
+  .wall-win-track { height: 2px; margin-top: 2px; }
   .wall-name { display: none; }
-  .wall-face { max-width: max(30px, calc((100dvh - 378px) / 8)); }
+  .wall-face { max-width: max(30px, calc((100dvh - 385px) / 8)); }
   .wall-tiles { row-gap: 4px; }
+  .wall-estimate { padding: 9px 0; }
+  .wall-lineup { margin-top: 9px; gap: 8px; }
+}
+@media screen and (max-width: 1350px) {
+  #tab-stagewall .pill, .wall-switch button, #dialRoles button { font-size: 11px; padding-inline: 7px; }
+  .wall-call-chip { gap: 5px; }
+  .wall-call-art { width: 28px; }
+  .wall-call-detail { font-size: 9.5px; }
+}
+@media screen and (max-width: 1160px) {
+  #tab-stagewall .pill, .wall-switch button, #dialRoles button { padding-inline: 5px; font-size: 10px; }
+  #tab-stagewall #wallClock { min-width: 96px; }
+  #wallTurn { padding-inline: 6px; font-size: 12px; }
+  .wall-call-art { display: none; }
+  .wall-balance { font-size: 9px; }
+  [data-view="grid"] #wallTurnExplain { display: none; }
 }
 @media screen and (max-width: 1024px) {
+  body:has(.stagewall-active) { display: flow-root; }
+  .app-shell.stagewall-active { margin: 6px auto 72px; }
+  .app-shell.stagewall-active:has([data-view="dial"].active) { margin-bottom: 64px; }
+  .stagewall-active .app-stage { padding: 6px 8px; }
+  #tab-stagewall { --stage-gap: 6px; --legend-height: 20px; --dial-size: min(100%, 676px, max(390px, 100dvh - 355px)); }
+  .wall-command { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-items: center; gap: 4px; padding: 4px; }
+  .wall-command .wall-actions { grid-column: 2; grid-row: 1; }
+  .wall-turn-row, .wall-actions { justify-content: center; }
+  .wall-body, [data-view="grid"] .wall-body {
+    height: auto; gap: 6px; grid-template-columns: repeat(2, minmax(0,1fr));
+    grid-template-rows: auto; grid-template-areas: "blue red" "meta quick" "center center";
+  }
+  [data-view="grid"] .wall-body { grid-template-areas: "blue red" "meta quick" "grid grid"; }
+  .wall-body :is(.wall-team, .wall-meta, .wall-quick) { width: 100%; padding: 8px; border-radius: 13px; }
+  .wall-body .wall-team { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; padding: 6px 9px; }
+  .wall-body .wall-team-select { font-size: 14px; padding: 4px; }
+  .wall-body .wall-estimate { padding: 0; border: 0; }
+  .wall-body .wall-win-readout b { font-size: 19px; }
+  .wall-body :is(.wall-caption, .wall-balance, .wall-quick h3) { display: none; }
+  .wall-body .wall-lineup { display: flex; margin: 0; grid-column: 1/-1; justify-content: space-around; gap: 7px; }
+  .wall-body :is(.wall-picks, .wall-bans) { gap: 3px; flex-wrap: nowrap; }
+  .wall-body .wall-slot, [data-view="grid"] .wall-slot { width: 4vw; flex: none; font-size: 9px; border-radius: 6px; }
+  .wall-body .wall-bans .wall-slot, [data-view="grid"] .wall-bans .wall-slot { width: 2.6vw; border-radius: 50%; }
+  #coachDial { width: var(--dial-size); }
+  [data-mode="complete"] #coachDial { width: min(100%, 676px, max(345px, 100dvh - 432px)); }
+  [data-mode="complete"] .wall-meta { grid-column: 1 / -1; }
   #stageWallGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wall-command { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wall-controls { grid-row: 1; grid-column: 1 / -1; }
-  .wall-team-title { font-size: 15px; }
-  .wall-team-title b { font-size: 18px; }
-  .wall-meta { flex-wrap: wrap; padding-block: 8px; gap: 7px; }
-  .wall-legend { display: none; }
-  #wallSort { margin-left: auto; }
   .wall-face .tile-score-pill { font-size: 10px; }
   .wall-name { font-size: 11px; }
+  .wall-body .wall-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 7px; }
+  .wall-body #wallTurnExplain { display: none; }
+  .wall-body .wall-quick { padding: 0; border: 0; }
+  #wallTopCalls, [data-view="grid"] #wallTopCalls { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 3px; margin: 0; }
+  .wall-call-chip, [data-view="grid"] .wall-call-chip { display: block; text-align: center; padding: 5px 2px; overflow-wrap: anywhere; }
+  .wall-call-chip strong, .wall-call-rank { font-size: 11px; }
+  .wall-call-detail, [data-view="grid"] .wall-call-detail { font-size: 9px; }
 }
 @media screen and (max-width: 680px) {
-  .stagewall-active .app-stage { padding: 9px; }
+  #tab-stagewall { --dial-size: min(100%, 560px); }
+  [data-mode="complete"] #coachDial { width: var(--dial-size); }
+  .stagewall-active .app-stage { padding: 7px; }
+  .wall-command { display: flex; flex-wrap: wrap; justify-content: center; padding: 6px 3px; }
+  .wall-turn-row, .wall-actions { width: 100%; flex-wrap: wrap; gap: 4px; }
+  #tab-stagewall .pill, .wall-switch button { padding: 4px 5px; }
+  #wallTurn { padding-block: 4px; }
+  .wall-body, [data-view="grid"] .wall-body { gap: 5px; grid-template-areas: "blue red" "meta meta" "quick quick" "center center"; }
+  [data-view="grid"] .wall-body { grid-template-areas: "blue red" "meta meta" "quick quick" "grid grid"; }
+  .wall-body .wall-team, [data-view="grid"] .wall-team { display: block; padding: 6px; }
+  .wall-body .wall-team-select { font-size: 12px; }
+  .wall-body .wall-estimate { justify-content: center; padding: 4px 0; }
+  .wall-body .wall-lineup { display: grid; gap: 4px; }
+  .wall-body .wall-slot, [data-view="grid"] .wall-slot { width: min(6.6vw, 32px); font-size: 8px; }
+  .wall-body .wall-bans .wall-slot, [data-view="grid"] .wall-bans .wall-slot { width: min(5vw, 22px); }
+  .wall-body .wall-meta { padding: 5px; }
+  .wall-body .wall-meta-line { font-size: 10px; }
+  .wall-call-chip strong, .wall-call-rank { font-size: 10px; }
+  .dial-legend { font-size: 9px; gap: 6px; flex-wrap: wrap; }
+  .dial-legend span::before { margin-right: 3px; }
   #stageWallGrid { grid-template-columns: minmax(0, 1fr); }
-  .wall-command { padding: 9px 8px 0; gap: 10px 6px; }
-  .wall-actions { flex-wrap: wrap; gap: 4px; }
-  .wall-actions .pill { font-size: 10px; padding: 5px; }
-  #wallTurn, #wallClock { font-size: 13px; padding: 5px 7px; }
-  #wallClock { min-width: 66px; }
-  .wall-team-title { font-size: 13px; gap: 4px; }
-  .wall-team-title b { font-size: 15px; }
-  .wall-lineup { flex-wrap: wrap; gap: 5px; }
-  .wall-slot { width: clamp(20px, 7vw, 30px); border-radius: 5px; }
-  .wall-bans .wall-slot { width: 17px; }
-  .wall-grade:not([hidden]) { gap: 6px; }
-  .wall-meta { font-size: 11px; }
-  #wallStatus { order: 3; width: 100%; }
 }
 @media print {
   #stageWallTab, #champHoverCard { display: none !important; }
